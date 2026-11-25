@@ -166,6 +166,22 @@ def disambiguate_similar_options(options: list[str], ratings: list[float], thres
     return [option for index, option in enumerate(options) if index not in eliminated]
 
 
+def is_plain_answer(answer: str) -> bool:
+    """对齐 5.0 的 isPlainAnswer：≤8 位、只含大写字母、严格递增且不重复。"""
+    answer = answer.strip()
+    if len(answer) > 8 or not re.search(r"[A-Z]", answer):
+        return False
+    counter: dict[str, int] = {}
+    minimum = 0
+    for char in answer:
+        code = ord(char)
+        if code < minimum:
+            return False
+        minimum = code
+        counter[char] = counter.get(char, 0) + 1
+    return all(count == 1 for count in counter.values())
+
+
 def resolve_multiple(answers: list[str], options: list[str]) -> list[str] | None:
     """对齐 5.0 的 resolveMultiple：归一化匹配 → 相似匹配 → 领先度消歧 → 纯字母兜底。"""
     option_strings = [remove_redundant(option) for option in options]
@@ -212,13 +228,13 @@ def resolve_multiple(answers: list[str], options: list[str]) -> list[str] | None
         groups.sort(key=len, reverse=True)
         return groups[0]
 
-    # 纯 ABCD 兜底（不经过消歧）
+    # 纯 ABCD 兜底（不经过消歧）：必须是 A→Z 递增且不重复，否则 OCS 直接判为不匹配
     plain: list[str] = []
     for answer in answers:
-        compact = re.sub(r"[,，.。．、 #]", "", answer).strip()
-        if re.fullmatch(r"[A-Za-z]{2,}", compact):
+        compact = re.sub(r"[,，.。．、 #]", "", answer).strip().upper()
+        if is_plain_answer(compact):
             for char in compact:
-                index = ord(char.upper()) - 65
+                index = ord(char) - 65
                 if 0 <= index < len(options):
                     plain.append(options[index])
     return list(dict.fromkeys(plain)) or None
@@ -310,9 +326,16 @@ class OCSCompatTest(unittest.TestCase):
         texts = [o.raw for o in options]
         self.assertEqual(resolve_multiple(["B#C"], texts), [texts[1], texts[2]])
         self.assertEqual(resolve_multiple(["BC"], texts), [texts[1], texts[2]])
-        # 选项顺序变化时，字母跟着当前顺序走，仍然是这两项（顺序按答案里的字母）
+        # 选项顺序变化时，字母跟着当前顺序走，但必须按 A→Z 递增（OCS 的 isPlainAnswer 要求）
         shuffled = [texts[0], texts[2], texts[1], texts[3]]
-        self.assertEqual(resolve_multiple(["C#B"], shuffled), [shuffled[2], shuffled[1]])
+        self.assertEqual(resolve_multiple(["B#C"], shuffled), [shuffled[1], shuffled[2]])
+        self.assertIsNone(resolve_multiple(["C#B"], shuffled), "字母乱序时 OCS 认不出来")
+
+    def test_plain_answer_requires_ascending_order(self):
+        self.assertTrue(is_plain_answer("ACDE"))
+        self.assertFalse(is_plain_answer("ECBA"))
+        self.assertFalse(is_plain_answer("AADD"))
+        self.assertFalse(is_plain_answer("ABCDEFGHI"))
 
     def test_judgement(self):
         options = parse_options("A. 正确\nB. 错误")

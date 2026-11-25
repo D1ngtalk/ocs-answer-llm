@@ -637,7 +637,43 @@ class EndToEndTest(unittest.TestCase):
             SearchRequest(title="这道题的选项很像", options="\n".join(shuffled), qtype="multiple")
         )
         self.assertTrue(third.cached)
-        self.assertEqual(third.answer, "C#B")
+        self.assertEqual(third.answer, "B#C", "字母要按 A→Z 递增，OCS 才认")
+
+    def test_letters_sorted_for_ocs(self):
+        """选项乱序后映射出的字母必须重排成 A→Z，否则 OCS 的 isPlainAnswer 会拒绝整串答案。"""
+        from ocs_answerer.bank import BankEntry
+
+        stored = [
+            "具有唯心主义世界观,人生观不一定就完全不正确",
+            "人生观决定世界观",
+            "世界观包含人生观",
+            "世界观决定人生观",
+            "具有唯物主义世界观,人生观不一定就是正确的",
+        ]
+        entry = BankEntry(
+            key="k",
+            question="人生观与世界观的关系是( )",
+            qtype="multiple",
+            options=stored,
+            answer_labels="A#C#D#E",
+            answer_text="#".join([stored[0], stored[2], stored[3], stored[4]]),
+        )
+        # 当页顺序打乱后，四个正确项会映射成 E / C / B / A
+        current = parse_options("\n".join([stored[4], stored[3], stored[2], stored[1], stored[0]]))
+        wire = self.solver._wire_answer(
+            entry.answer_labels,
+            entry.answer_text,
+            current_options=current,
+            qtype="multiple",
+            source_options=entry.option_objects(),
+        )
+        self.assertEqual(wire, "A#B#C#E")
+
+        # 用 OCS 的匹配算法确认这 4 个字母确实能选中
+        from test_ocs_compat import resolve_multiple
+
+        picked = resolve_multiple([wire], [o.raw for o in current])
+        self.assertEqual(picked, [current[0].raw, current[1].raw, current[2].raw, current[4].raw])
 
     def test_dissimilar_multiple_options_keep_text(self):
         """普通多选仍回传选项原文（可读、且不受选项顺序影响）。"""

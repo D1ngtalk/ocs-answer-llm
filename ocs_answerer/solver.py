@@ -645,7 +645,18 @@ class Solver:
             if match is None:
                 return text
             mapped.append(match.label)
-        wire = "#".join(sorted(set(mapped), key=mapped.index))
+        # OCS 的 isPlainAnswer 要求：长度 ≤ 8、只含大写字母、按 A→Z 严格递增且不重复。
+        # 满足不了整串答案会被判为「与选项不匹配」，所以按字母表排序后再回传。
+        unique = sorted(set(mapped))
+        if any(not re.fullmatch(r"[A-Z]", label) for label in unique):
+            log.warning("选项字母超出 A-Z，无法用纯字母回传，退回文字答案")
+            return text
+        if not 2 <= len(unique) <= 8:
+            log.warning(
+                "回传字母数为 %s，OCS 只认 2-8 个递增字母，退回文字答案", len(unique)
+            )
+            return text
+        wire = "#".join(unique)
         log.info("选中项文本过于相似，改用字母回传：%s（避免 OCS 多选消歧漏选）", wire)
         return wire
 
