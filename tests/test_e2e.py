@@ -319,6 +319,21 @@ class EndToEndTest(unittest.TestCase):
         near = self.ask("计算机网络体系结构中 OSI 参考模型共有几层", "A. 4\nB. 5\nC. 6\nD. 7", "single")
         self.assertTrue(near.cached)
 
+    def test_long_question_skips_fuzzy_match(self):
+        """长题干（阅读理解）只做精确匹配，避免同篇文章的不同小题串答案。"""
+        passage = "研究人员发现人们在了解陌生人之后会产生错觉，" * 80
+        path = self.bank_dir / "long.md"
+        path.write_text(
+            f"## {passage}\n\n- 类型: single\n- 答案: A\n", encoding="utf-8"
+        )
+        bank = Bank(self.cfg.bank_dir, self.cfg.bank_file)
+        bank.load()
+
+        entry, _ = bank.lookup(passage + "问题一", [], qtype="single")
+        self.assertIsNone(entry, "长题干只差结尾时不能用模糊匹配")
+        exact, _ = bank.lookup(passage, [], qtype="single")
+        self.assertIsNotNone(exact, "完全相同的长题干仍要命中")
+
     def test_invalid_letter_retry(self):
         before = len(MockLLM.calls)
         answer = self.ask("不在选项里的题", "A. 甲\nB. 乙", "single")

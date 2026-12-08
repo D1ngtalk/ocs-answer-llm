@@ -44,6 +44,7 @@ def _bootstrap(args) -> tuple[Config, Bank, Solver]:
         cfg.bank_file,
         fuzzy=bool(cfg.get("bank.fuzzy", True)),
         fuzzy_threshold=float(cfg.get("bank.fuzzy_threshold", 0.92)),
+        fuzzy_max_chars=int(cfg.get("bank.fuzzy_max_chars", 800)),
         verify_options=bool(cfg.get("bank.verify_options", True)),
         option_threshold=float(cfg.get("bank.option_threshold", 0.72)),
         update_existing=bool(cfg.get("bank.update_existing", True)),

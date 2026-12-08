@@ -131,6 +131,7 @@ dir = "data/bank"
 file = "default.md"         # 新题写入这个文件，目录下其它 .md 也会被读取
 fuzzy = true                # 题干有细微差异时也复用答案
 fuzzy_threshold = 0.92
+fuzzy_max_chars = 800       # 超过这个长度的题干只做精确匹配（阅读理解防串题）
 verify_options = true       # 同题干但选项不同时，不复用旧答案
 option_threshold = 0.72
 update_existing = true

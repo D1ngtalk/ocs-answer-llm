@@ -145,6 +145,7 @@ python main.py config
 | `search.mode` | `auto` 自动判断 / `always` 每题都搜 / `never` 关闭 | `auto` |
 | `search.providers` | 搜索渠道，按顺序尝试 | `["bing","duckduckgo"]` |
 | `bank.fuzzy_threshold` | 题干模糊匹配阈值（0~1） | `0.92` |
+| `bank.fuzzy_max_chars` | 超过该长度的题干只做精确匹配（阅读理解防串题） | `800` |
 | `bank.verify_options` | 同题干但选项不同时是否复用旧答案 | `true` |
 | `behavior.total_timeout` | 单题总预算（秒） | `55` |
 | `behavior.max_question_chars` | 题干最大长度；超长时保留开头和结尾（问题在结尾） | `6000` |

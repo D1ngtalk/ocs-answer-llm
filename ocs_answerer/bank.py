@@ -175,6 +175,7 @@ class Bank:
         *,
         fuzzy: bool = True,
         fuzzy_threshold: float = 0.92,
+        fuzzy_max_chars: int = 800,
         verify_options: bool = True,
         option_threshold: float = 0.72,
         update_existing: bool = True,
@@ -183,6 +184,9 @@ class Bank:
         self.default_file = Path(default_file)
         self.fuzzy = fuzzy
         self.fuzzy_threshold = fuzzy_threshold
+        # 超长题干（阅读理解）不做模糊匹配：同一篇文章的不同小题相似度极高，
+        # 模糊命中会串答案；而旧版被截断的题干也会因为前缀相同被误命中。
+        self.fuzzy_max_chars = fuzzy_max_chars
         self.verify_options = verify_options
         self.option_threshold = option_threshold
         self.update_existing = update_existing
@@ -344,8 +348,8 @@ class Bank:
             if best is not None and best_score >= self.option_threshold:
                 return best, best_score
 
-            # 带图片指纹的键是精确键（题干本身就是 [图片N] 套话），不做模糊匹配
-            if not self.fuzzy or image_hash or len(key) < 6:
+            # 带图片指纹的键、以及超长题干（阅读理解）都只做精确匹配
+            if not self.fuzzy or image_hash or len(key) < 6 or len(key) > self.fuzzy_max_chars:
                 return None, 0.0
 
             for entry in reversed(self._entries):

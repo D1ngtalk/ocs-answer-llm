@@ -108,6 +108,7 @@ DEFAULTS: dict[str, Any] = {
         "file": "default.md",
         "fuzzy": True,
         "fuzzy_threshold": 0.92,
+        "fuzzy_max_chars": 800,
         "verify_options": True,
         "option_threshold": 0.72,
         "update_existing": True,
