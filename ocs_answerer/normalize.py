@@ -63,7 +63,7 @@ def clean_text(text: str, nfkc: bool = True) -> str:
     return text.replace("\u200b", "").replace("\ufeff", "")
 
 
-def normalize_question(text: str, max_chars: int = 4000) -> str:
+def normalize_question(text: str, max_chars: int = 8000) -> str:
     """题目归一化：用于生成缓存 key 与模糊匹配。"""
     text = clean_text(text)
     if not text:

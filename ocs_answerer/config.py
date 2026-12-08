@@ -117,7 +117,7 @@ DEFAULTS: dict[str, Any] = {
         "retry_on_low_confidence": True,
         "low_confidence": 0.45,
         "save_to_bank": True,
-        "max_question_chars": 2000,
+        "max_question_chars": 6000,
     },
 }
 

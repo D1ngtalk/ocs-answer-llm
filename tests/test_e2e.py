@@ -749,6 +749,36 @@ class EndToEndTest(unittest.TestCase):
         again = self.ask(title, "", "completion", images=[self.png_data_url(21)])
         self.assertTrue(again.cached, "同一张词库图应命中")
 
+    def test_long_reading_passage_keeps_question(self):
+        """阅读理解是大段文章 + 末尾问题，截断时必须保住结尾。"""
+        passage = "This is a long reading passage. " * 250
+        question = "\n1. What is the main idea? A. one B. two C. three D. four"
+        prepared = self.solver._prepare_question(SearchRequest(title=passage + question))
+        self.assertLessEqual(len(prepared), 6000)
+        self.assertIn("……（中间内容过长，已省略）……", prepared)
+        self.assertIn("What is the main idea?", prepared, "末尾的问题不能被截掉")
+        self.assertTrue(prepared.startswith("This is a long reading passage."))
+
+    def test_reading_subquestions_have_distinct_keys(self):
+        """同一篇文章下的不同小题，缓存键必须不同，否则会互相串答案。"""
+        passage = "Passage sentence. " * 400
+        first = self.solver._prepare_question(
+            SearchRequest(title=passage + "\n1. Question one? A. x B. y")
+        )
+        second = self.solver._prepare_question(
+            SearchRequest(title=passage + "\n2. Question two? A. m B. n")
+        )
+        self.assertNotEqual(normalize_question(first), normalize_question(second))
+
+    def test_inline_options_hint_in_prompt(self):
+        """题干自带选项时，提示词要求模型回选项原文，而不是自己概括。"""
+        prompt = Solver._build_user_prompt(
+            "Passage...\n1. What is it? A. foo B. bar C. baz", [], "single", "", ""
+        )
+        self.assertIn("已经给出了选项", prompt)
+        plain = Solver._build_user_prompt("普通填空题，没有选项", [], "single", "", "")
+        self.assertNotIn("已经给出了选项", plain)
+
     def test_http_server(self):
         server = create_server(self.cfg, self.bank, self.solver, "127.0.0.1", 0)
         port = server.server_address[1]

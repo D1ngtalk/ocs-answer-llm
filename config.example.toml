@@ -143,4 +143,4 @@ total_timeout = 55          # 单题总预算（秒），OCS 侧为 60 秒
 retry_on_low_confidence = true
 low_confidence = 0.45       # 模型自评低于该值时补一次联网
 save_to_bank = true
-max_question_chars = 2000
+max_question_chars = 6000      # 阅读理解的段落+问题可能很长；超长时保留开头和结尾（问题在结尾）

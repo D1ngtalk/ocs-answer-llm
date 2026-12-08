@@ -198,6 +198,8 @@ class Solver:
         question = self._prepare_question(request)
         options = parse_options(request.options)
         option_lines = [opt.raw for opt in options]
+        if not options and len(question) > 1200:
+            log.info("长题干且没有选项（多半是阅读理解/完形填空）：%s 字", len(question))
 
         # 收集图片（显式传入 + 题干/选项里的图片地址）
         sources = list(request.images) or extract_image_sources(request.title, request.options)
@@ -538,7 +540,13 @@ class Solver:
                 parts.append("本题是单选题：checks 中只应有一个 true。")
         else:
             hint = "本题没有提供选项，请按填空/简答处理，把答案文本放进 answers。"
-            if qtype == "completion" and image_note:
+            if qtype in ("single", "multiple", "judgement") and Solver._has_inline_options(question):
+                hint = (
+                    "题目文本里已经给出了选项（A. / B. / C. / D. 等），"
+                    "请把正确选项的原文（或选项字母）放进 answers，"
+                    "不要自己概括，也不要只答关键词。"
+                )
+            elif qtype == "completion" and image_note:
                 hint += (
                     " 如果这是英语选词填空（词库在图片里）且答题处要求填选项字母，"
                     '请把 answer_form 设为 "letters"，answers 里只写字母。'
@@ -677,6 +685,11 @@ class Solver:
             texts = [str(t).strip() for t in texts if str(t).strip()]
             if not texts:
                 texts = [str(t) for t in tokens]
+            if qtype == "multiple" and texts and all(
+                re.fullmatch(r"[A-Za-z]", str(item).strip()) for item in texts
+            ):
+                # 多选题的纯字母答案同样要按 A→Z 递增，OCS 才认
+                texts = sorted({str(item).strip().upper() for item in texts})
             # 选词填空：词库是图片、答题处要字母时，模型会返回 answer_form=letters
             if str(result.get("answer_form") or "").strip().lower() in (
                 "letters",
@@ -723,6 +736,17 @@ class Solver:
         if image_mode:
             return labels, labels
         return labels, self._format_answer([raw for _, raw in picked])
+
+    @staticmethod
+    def _has_inline_options(text: str) -> bool:
+        """题干里自带 A. / B. / C. / D. 形式的选项时返回 True（阅读理解常见）。"""
+        if not text:
+            return False
+        letters = {
+            match.group(1).upper()
+            for match in re.finditer(r"(?:^|[\s\n\r])([A-H])\s*[.、．:：)）]\s*\S", text)
+        }
+        return len(letters) >= 2
 
     @staticmethod
     def _letter_sequence(values) -> list[str]:
@@ -918,9 +942,16 @@ class Solver:
         text = (request.title or "").strip()
         if not text:
             return ""
-        limit = int(self.cfg.get("behavior.max_question_chars", 2000))
+        limit = int(self.cfg.get("behavior.max_question_chars", 6000))
         if len(text) > limit:
-            text = text[:limit]
+            # 阅读理解类题目是「大段文章 + 末尾的问题」，直接截尾会把问题裁掉，
+            # 模型只能概括文章。改成保留开头（文章背景）和结尾（问题/选项）。
+            marker = "\n……（中间内容过长，已省略）……\n"
+            # 题干里已经带选项（阅读理解/完形填空）时，多留结尾，少留文章开头
+            ratio = 0.25 if Solver._has_inline_options(text) else 0.55
+            head = int(limit * ratio)
+            tail = max(limit - head - len(marker), 0)
+            text = text[:head] + marker + (text[-tail:] if tail else "")
         # 题干里如果只有图片链接，去掉链接避免污染归一化结果
         if len(text) <= 200 and extract_image_sources(text):
             stripped = re.sub(r"https?://\S+", "", text).strip()
