@@ -260,7 +260,8 @@ class Solver:
             self._bump("cache_hits")
             if url_hash:
                 self._heal_image_url(entry, url_hash)
-            log.info("题库命中（%.2f）：%s", score, question[:40])
+            # 纯图片题没有文字题干，打印展示名，否则日志里只剩一个冒号
+            log.info("题库命中（%.2f）：%s", score, display[:40])
             return Answer(
                 code=1,
                 question=display,
@@ -295,7 +296,7 @@ class Solver:
                 self._bump("cache_hits")
                 if url_hash:
                     self._heal_image_url(entry, url_hash)
-                log.info("题库命中（并发合并，%.2f）：%s", score, question[:40])
+                log.info("题库命中（并发合并，%.2f）：%s", score, display[:40])
                 return Answer(
                     code=1,
                     question=display,

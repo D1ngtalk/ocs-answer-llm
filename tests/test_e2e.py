@@ -529,6 +529,16 @@ class EndToEndTest(unittest.TestCase):
         self.assertTrue(second.cached)
         self.assertEqual(first.answer, second.answer)
 
+    def test_cache_hit_log_shows_image_placeholder(self):
+        """纯图片题的命中日志要打出占位名，否则只剩「题库命中（1.00）：」。"""
+        options = "A. [图片2]\nB. [图片3]"
+        self.ask(" [图片1] ", options, "single", images=[self.png_data_url(8)])
+        with self.assertLogs("ocs.solver", level="INFO") as captured:
+            self.ask(" [图片1] ", options, "single", images=[self.png_data_url(8)])
+        hits = [line for line in captured.output if "题库命中" in line]
+        self.assertTrue(hits, "第二次应命中缓存")
+        self.assertIn("[图片题]", hits[0])
+
     def test_legacy_image_entry_ignored(self):
         """没有图片指纹的旧图片题条目不能被命中（否则会串题）。"""
         path = self.bank_dir / "legacy.md"
