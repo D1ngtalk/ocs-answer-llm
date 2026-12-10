@@ -891,6 +891,48 @@ class EndToEndTest(unittest.TestCase):
         reloaded.load()
         self.assertEqual(reloaded.stats()["entries"], 1)
 
+    def test_request_ip_in_logs(self):
+        """HTTP 请求处理期间，日志行前面要带来源 IP；请求结束后恢复。"""
+        import logging
+
+        from ocs_answerer.log import ClientIpFormatter
+
+        lines: list[str] = []
+
+        class Capture(logging.Handler):
+            def emit(self, record):
+                lines.append(ClientIpFormatter("%(client_ip)s%(message)s").format(record))
+
+        solver_logger = logging.getLogger("ocs.solver")
+        handler = Capture()
+        old_level, old_propagate = solver_logger.level, solver_logger.propagate
+        solver_logger.addHandler(handler)
+        solver_logger.setLevel(logging.INFO)
+        solver_logger.propagate = False
+
+        server = create_server(self.cfg, self.bank, self.solver, "127.0.0.1", 0)
+        port = server.server_address[1]
+        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True).start()
+        try:
+            payload = json.dumps({"title": "日志带 IP 的题", "type": "single", "options": "A. 甲\nB. 乙"}).encode()
+            request = urllib.request.Request(
+                f"http://127.0.0.1:{port}/api/search",
+                data=payload,
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(request, timeout=20) as response:
+                self.assertEqual(json.loads(response.read())["code"], 1)
+        finally:
+            server.shutdown()
+            server.server_close()
+            solver_logger.removeHandler(handler)
+            solver_logger.setLevel(old_level)
+            solver_logger.propagate = old_propagate
+
+        prefixed = [line for line in lines if line.startswith("[127.0.0.1] ")]
+        self.assertTrue(prefixed, f"日志里应带来源 IP，实际：{lines}")
+
     def test_http_server(self):
         server = create_server(self.cfg, self.bank, self.solver, "127.0.0.1", 0)
         port = server.server_address[1]
@@ -923,6 +965,33 @@ class EndToEndTest(unittest.TestCase):
         finally:
             server.shutdown()
             server.server_close()
+
+
+class ClientIpLogTest(unittest.TestCase):
+    def test_formatter_prefix(self):
+        import logging
+
+        from ocs_answerer.log import ClientIpFormatter, reset_client_ip, set_client_ip
+
+        formatter = ClientIpFormatter("%(client_ip)s%(message)s")
+        record = logging.LogRecord("ocs.solver", logging.INFO, "x.py", 1, "done", None, None)
+
+        self.assertEqual(formatter.format(record), "done", "非请求上下文不加前缀")
+        token = set_client_ip("192.168.1.88")
+        try:
+            self.assertEqual(formatter.format(record), "[192.168.1.88] done")
+        finally:
+            reset_client_ip(token)
+        self.assertEqual(formatter.format(record), "done", "请求结束后必须复位")
+
+    def test_normalize_client_ip(self):
+        from ocs_answerer.server import normalize_client_ip
+
+        self.assertEqual(normalize_client_ip("192.168.1.5"), "192.168.1.5")
+        self.assertEqual(normalize_client_ip("::ffff:192.168.1.5"), "192.168.1.5")
+        self.assertEqual(normalize_client_ip(" 10.0.0.2 "), "10.0.0.2")
+        self.assertEqual(normalize_client_ip(""), "")
+        self.assertEqual(normalize_client_ip("::1"), "::1")
 
 
 class ImageUrlKeyTest(unittest.TestCase):

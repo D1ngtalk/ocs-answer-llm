@@ -15,6 +15,7 @@ from typing import Any
 from . import __version__
 from .bank import Bank
 from .config import Config, ConfigError
+from .log import reset_client_ip, set_client_ip
 from .solver import Solver, SearchRequest
 
 log = logging.getLogger("ocs.server")
@@ -202,9 +203,18 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802
         self._dispatch("POST")
 
+    def _client_ip(self) -> str:
+        try:
+            host = (self.client_address[0] or "").strip()
+        except (AttributeError, IndexError, TypeError):
+            return ""
+        return normalize_client_ip(host)
+
     def _dispatch(self, method: str) -> None:
         started = time.monotonic()
         path = urllib.parse.urlparse(self.path).path.rstrip("/") or "/"
+        # 整个请求处理期间，所有日志行都带上来源 IP（同一台机器多设备访问时能分清）
+        ip_token = set_client_ip(self._client_ip())
         try:
             if path in ("/", "/index.html"):
                 self._html(self._status_page())
@@ -231,6 +241,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"code": 0, "msg": f"服务内部错误：{exc}"}, 500)
         finally:
             log.debug("%s %s %.0fms", method, path, (time.monotonic() - started) * 1000)
+            reset_client_ip(ip_token)
 
     # -- 业务 ---------------------------------------------------------------
 
@@ -368,6 +379,14 @@ class Handler(BaseHTTPRequestHandler):
 
 
 START_TIME = time.time()
+
+
+def normalize_client_ip(host: str) -> str:
+    """规范化来源 IP：IPv4-mapped IPv6（``::ffff:192.168.1.5``）去掉前缀，便于辨认。"""
+    host = (host or "").strip()
+    if host.lower().startswith("::ffff:") and "." in host:
+        host = host[7:]
+    return host
 
 
 def create_server(cfg: Config, bank: Bank, solver: Solver, host: str, port: int) -> ThreadingHTTPServer:
