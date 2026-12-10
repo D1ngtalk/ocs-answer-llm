@@ -829,6 +829,42 @@ class EndToEndTest(unittest.TestCase):
         self.assertIn("- 图片地址:", text)
         self.assertIn("- 图片指纹:", text)
 
+    def test_image_only_question_url_key_cross_machine(self):
+        """纯图片题的展示名带字节指纹，URL 键必须忽略它，否则换台电脑就命中不了。"""
+        title = " [图片1] "
+        options = "A. [图片2]\nB. [图片3]"
+        url = "https://cdn.example.com/q/only-image.png"
+
+        first = self.ask(title, options, "single", images=[self.png_data_url(51)], image_urls=[url])
+        self.assertFalse(first.cached, first.msg)
+        second = self.ask(title, options, "single", images=[self.png_data_url(52)], image_urls=[url])
+        self.assertTrue(second.cached, "同一 URL、不同字节应命中缓存")
+
+        from ocs_answerer.bank import make_url_key
+
+        self.assertEqual(
+            make_url_key("[图片题] 111111111111", "abc"),
+            make_url_key("[图片题] 222222222222", "abc"),
+            "URL 键不能包含字节指纹",
+        )
+
+    def test_merge_image_only_entries_with_different_bytes(self):
+        """纯图片题的重复条目字节指纹不同，也要能按 URL 键合并。"""
+        path = self.bank_dir / "dupes.md"
+        path.write_text(
+            "## [图片题] aaaaaaaaaaaa\n\n- 类型: single\n- 选项:\n  - [图片2]\n  - [图片3]\n"
+            "- 答案: A\n- 图片指纹: aaaaaaaaaaaaaaaa\n- 图片地址: 1111111111111111\n"
+            "\n## [图片题] bbbbbbbbbbbb\n\n- 类型: single\n- 选项:\n  - [图片2]\n  - [图片3]\n"
+            "- 答案: A\n- 图片指纹: bbbbbbbbbbbbbbbb\n- 图片地址: 1111111111111111\n",
+            encoding="utf-8",
+        )
+        bank = Bank(self.cfg.bank_dir, self.cfg.bank_file)
+        bank.load()
+        preview = bank.merge_image_entries(dry_run=True)
+        self.assertEqual(len(preview), 1, "同 URL 的纯图片题应可合并")
+        bank.merge_image_entries(dry_run=False)
+        self.assertEqual(bank.stats()["entries"], 1)
+
     def test_legacy_entry_heals_url_key(self):
         """只有字节指纹的旧条目，命中后自动补 URL 键，之后其它电脑也能命中。"""
         from ocs_answerer.vision import collect_images, images_fingerprint
@@ -932,6 +968,17 @@ class EndToEndTest(unittest.TestCase):
 
         prefixed = [line for line in lines if line.startswith("[127.0.0.1] ")]
         self.assertTrue(prefixed, f"日志里应带来源 IP，实际：{lines}")
+
+    def test_server_bind_skips_getfqdn(self):
+        """绑定端口时不能调 socket.getfqdn：Windows 上反向解析 0.0.0.0 会多花 1 秒。"""
+        from unittest import mock
+
+        with mock.patch("socket.getfqdn", side_effect=AssertionError("不应调用 getfqdn")):
+            server = create_server(self.cfg, self.bank, self.solver, "0.0.0.0", 0)
+        try:
+            self.assertEqual(server.server_name, "0.0.0.0")
+        finally:
+            server.server_close()
 
     def test_http_server(self):
         server = create_server(self.cfg, self.bank, self.solver, "127.0.0.1", 0)

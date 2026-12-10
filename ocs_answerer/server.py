@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import socketserver
 import threading
 import time
 import urllib.parse
@@ -389,11 +390,26 @@ def normalize_client_ip(host: str) -> str:
     return host
 
 
-def create_server(cfg: Config, bank: Bank, solver: Solver, host: str, port: int) -> ThreadingHTTPServer:
+class OcsHTTPServer(ThreadingHTTPServer):
+    """跳过 HTTPServer.server_bind 里的 socket.getfqdn()。
+
+    getfqdn 会做反向 DNS，Windows 上解析 0.0.0.0 实测要 1 秒以上，
+    而 server_name 只在 CGI 场景用得到，本地题库完全不需要。
+    """
+
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def server_bind(self) -> None:
+        socketserver.TCPServer.server_bind(self)
+        host, port = self.server_address[:2]
+        self.server_name = str(host)
+        self.server_port = port
+
+
+def create_server(cfg: Config, bank: Bank, solver: Solver, host: str, port: int) -> OcsHTTPServer:
     handler_cls = type("BoundHandler", (Handler,), {"cfg": cfg, "bank": bank, "solver": solver})
-    server = ThreadingHTTPServer((host, port), handler_cls)
-    server.daemon_threads = True
-    return server
+    return OcsHTTPServer((host, port), handler_cls)
 
 
 def serve_forever(cfg: Config, bank: Bank, solver: Solver) -> None:

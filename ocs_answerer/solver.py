@@ -229,7 +229,11 @@ class Solver:
         fingerprint = images_fingerprint(images)
         # 题干里的 [图片N] 说明题目内容主要在图片上（如数学公式题），
         # 这时必须把图片指纹并入缓存键，否则「[图片1] ，求 [图片2]」这种套话会全部撞键。
-        has_placeholder = bool(re.search(r"\[\s*图片\s*\d+\s*\]", request.title or ""))
+        # 选项里也可能是图片（[图片3] 这类），这类题的答案与原图强相关，
+        # 只看题干文字会把「同一句题干 + 不同图片选项」当成一道题，答案就错了。
+        has_placeholder = bool(
+            re.search(r"\[\s*图片\s*\d+\s*\]", f"{request.title or ''}\n{request.options or ''}")
+        )
         # 填空题的图片通常是词库/公式，答案依赖图片内容（选词填空的字母就是词库顺序），
         # 所以只要带图就并入指纹，避免换了词库还命中旧答案。
         image_dependent = (
@@ -368,6 +372,14 @@ class Solver:
         url_hash: str,
         started: float,
     ) -> Answer:
+        if image_key:
+            # 图片题重新作答时把两个键打出来：url 变了说明图片地址集合变了，
+            # 只有字节键变说明是浏览器重编码（旧条目缺 URL 键时会走到这里）
+            log.info(
+                "图片题未命中缓存：url键=%s 字节键=%s，调用模型",
+                url_hash[:8] or "-",
+                image_key[:8] or "-",
+            )
         deadline = started + float(self.cfg.get("behavior.total_timeout", 55))
         qtype = request.qtype or "single"
 

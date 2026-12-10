@@ -76,12 +76,26 @@ def make_key(question: str, image_hash: str = "") -> str:
     return key
 
 
+def url_key_base(question: str) -> str:
+    """URL 键使用的题干基名。
+
+    纯图片题的展示名是 ``[图片题] <字节指纹>``，指纹每台电脑都不同；
+    直接拿来拼键会让 URL 键也随机器变化，跨设备共享就失效了。
+    """
+    raw = (question or "").strip()
+    if raw.startswith("[图片题]"):
+        return "图片题"
+    return normalize_question(question)
+
+
 def make_url_key(question: str, url_hash: str = "") -> str:
     """URL 版图片键：同一张图在不同电脑上字节不同，但 URL 相同。"""
-    key = normalize_question(question)
-    if url_hash:
-        return f"{key}#url{url_hash[:HASH_LEN]}"
-    return ""
+    if not url_hash:
+        return ""
+    base = url_key_base(question)
+    if not base:
+        return ""
+    return f"{base}#url{url_hash[:HASH_LEN]}"
 
 HEADER = """# OCS 本地题库
 
@@ -587,7 +601,7 @@ class Bank:
                 if not entry.image_url_hash:
                     continue
                 group_key = (
-                    normalize_question(entry.question),
+                    url_key_base(entry.question),
                     entry.qtype,
                     entry.image_url_hash[:HASH_LEN],
                 )
