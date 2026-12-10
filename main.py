@@ -210,6 +210,24 @@ def cmd_bank(args) -> int:
         print(f"\n已删除 {len(found)} 条，原文件已备份为同目录下的 .bak 文件。")
         return 0
 
+    if args.merge_image_entries:
+        found = bank.merge_image_entries(dry_run=True)
+        if not found:
+            print(f"题库共 {bank.stats()['entries']} 条，没有可合并的重复图片条目。")
+            return 0
+        print(f"找到 {len(found)} 条可合并的重复图片条目（同题干 + 同题型 + 同图片 URL）：")
+        for entry in found[:50]:
+            print(f"  - {entry.question[:60]}  ({entry.updated or '未知时间'})")
+        if len(found) > 50:
+            print(f"  ... 另有 {len(found) - 50} 条")
+        if not args.yes:
+            print("\n以上仅为预览。合并后每题只保留一条，原文件会自动备份为 .bak。")
+            print("确认合并请加 --yes。")
+            return 0
+        bank.merge_image_entries(dry_run=False)
+        print(f"\n已合并 {len(found)} 条，原文件已备份为同目录下的 .bak 文件。")
+        return 0
+
     if args.purge_stale:
         found = bank.purge_stale(dry_run=True)
         if not found:
@@ -283,12 +301,21 @@ def build_parser() -> argparse.ArgumentParser:
         help="清理旧版本留下的无效条目（图片题无指纹、选项有空项；先预览，加 --yes 才删除）",
     )
     bank.add_argument(
+        "--merge-image-entries",
+        action="store_true",
+        help="合并同题干、同图片 URL 的重复图片条目（先预览，加 --yes 才执行）",
+    )
+    bank.add_argument(
         "--forget",
         default="",
         metavar="关键词",
         help="按题干关键词删除条目（先预览，加 --yes 才删除）",
     )
-    bank.add_argument("--yes", action="store_true", help="配合 --purge-stale / --forget 真正执行删除")
+    bank.add_argument(
+        "--yes",
+        action="store_true",
+        help="配合 --purge-stale / --forget / --merge-image-entries 真正执行",
+    )
     bank.set_defaults(func=cmd_bank)
     return parser
 

@@ -193,3 +193,43 @@ def images_fingerprint(parts: list[ImagePart]) -> str:
         return ""
     digest = hashlib.sha1("|".join(p.sha1 for p in parts).encode("ascii")).hexdigest()
     return digest
+
+
+def split_image_urls(value: str | list[str] | None) -> list[str]:
+    """把 OCS 传来的图片地址字段（换行分隔的字符串或数组）拆成列表。"""
+    if not value:
+        return []
+    if isinstance(value, list):
+        items = [str(item) for item in value]
+    else:
+        items = re.split(r"[\r\n]+", str(value))
+    return [item.strip() for item in items if item.strip()]
+
+
+def normalize_image_url(url: str) -> str:
+    """统一图片地址：补全协议、去掉 fragment。"""
+    url = (url or "").strip()
+    if url.startswith("//"):
+        url = "https:" + url
+    return url.split("#", 1)[0].strip()
+
+
+def urls_fingerprint(urls: list[str] | None) -> str:
+    """按图片出现顺序对 URL 取指纹。
+
+    与字节指纹不同，URL 不受浏览器重新编码/压缩格式影响，可以用来让
+    多台电脑共享同一份题库缓存。没有可用 URL 时返回空串。
+    """
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for raw in urls or []:
+        url = normalize_image_url(raw)
+        if not url.lower().startswith(("http://", "https://")):
+            continue
+        if url in seen:
+            continue
+        seen.add(url)
+        cleaned.append(url)
+    if not cleaned:
+        return ""
+    return hashlib.sha1("url|".join(cleaned).encode("utf-8")).hexdigest()

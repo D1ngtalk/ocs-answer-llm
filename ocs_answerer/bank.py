@@ -59,6 +59,10 @@ _FIELD_ALIASES = {
     "图片指纹": "image_hash",
     "图片哈希": "image_hash",
     "image_hash": "image_hash",
+    "图片地址": "image_url_hash",
+    "图片地址指纹": "image_url_hash",
+    "图片链接": "image_url_hash",
+    "image_url_hash": "image_url_hash",
 }
 
 HASH_LEN = 16
@@ -70,6 +74,14 @@ def make_key(question: str, image_hash: str = "") -> str:
     if image_hash:
         return f"{key}#img{image_hash[:HASH_LEN]}"
     return key
+
+
+def make_url_key(question: str, url_hash: str = "") -> str:
+    """URL 版图片键：同一张图在不同电脑上字节不同，但 URL 相同。"""
+    key = normalize_question(question)
+    if url_hash:
+        return f"{key}#url{url_hash[:HASH_LEN]}"
+    return ""
 
 HEADER = """# OCS 本地题库
 
@@ -93,6 +105,8 @@ class BankEntry:
     file: str = ""
     # 题干只有 [图片N] 占位符时，把图片指纹并入缓存键
     image_hash: str = ""
+    # 图片 URL 的指纹（跨设备稳定），用于多台电脑共享缓存；老条目可能为空
+    image_url_hash: str = ""
     # md 里是否显式写了「答案内容」（填空题必须写，否则重载后无法区分答案里是不是含分隔符）
     answer_text_set: bool = False
 
@@ -117,6 +131,8 @@ class BankEntry:
         lines.append(f"- 来源: {self.source}")
         if self.image_hash:
             lines.append(f"- 图片指纹: {self.image_hash[:HASH_LEN]}")
+        if self.image_url_hash:
+            lines.append(f"- 图片地址: {self.image_url_hash[:HASH_LEN]}")
         lines.append(f"- 更新时间: {self.updated or datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
         return "\n".join(lines) + "\n"
 
@@ -213,6 +229,9 @@ class Bank:
                 for entry in entries:
                     self._entries.append(entry)
                     self._index.setdefault(entry.key, []).append(entry)
+                    url_key = make_url_key(entry.question, entry.image_url_hash)
+                    if url_key and url_key != entry.key:
+                        self._index.setdefault(url_key, []).append(entry)
             return len(self._entries)
 
     def _parse_file(self, path: Path) -> list[BankEntry]:
@@ -282,6 +301,9 @@ class Bank:
                     elif name == "image_hash":
                         section = ""
                         fields["image_hash"] = value
+                    elif name == "image_url_hash":
+                        section = ""
+                        fields["image_url_hash"] = value
                     elif raw_name in ("选项", "options", "Options"):
                         section = "options"
                         if value:
@@ -311,6 +333,7 @@ class Bank:
             updated=fields.get("updated", ""),
             file=str(path),
             image_hash=fields.get("image_hash", ""),
+            image_url_hash=fields.get("image_url_hash", ""),
             answer_text_set="answer_text" in fields,
         )
         if not entry.answer_labels and entry.answer_text:
@@ -324,32 +347,49 @@ class Bank:
     # -- 查询 ---------------------------------------------------------------
 
     def lookup(
-        self, question: str, options: list[str] | str, *, image_hash: str = "", qtype: str = ""
+        self,
+        question: str,
+        options: list[str] | str,
+        *,
+        image_hash: str = "",
+        url_hash: str = "",
+        qtype: str = "",
     ) -> tuple[BankEntry | None, float]:
         """返回 (命中的条目, 匹配分)。未命中时返回 (None, 0)。
 
         ``qtype`` 会参与过滤：同一道题在不同平台/题型下答案可能不同，
         多选绝不能复用单选的缓存。
+
+        图片题有两条键：URL 键（跨设备稳定）优先，其次字节指纹键（同一台机器）。
+        旧条目只有字节键，命中后再由 :meth:`attach_image_url` 补上 URL 键。
         """
-        key = make_key(question, image_hash)
-        if not key:
+        keys = [key for key in (make_url_key(question, url_hash), make_key(question, image_hash)) if key]
+        if not keys:
             return None, 0.0
+        key = keys[-1]
 
         option_list = options if isinstance(options, list) else _split_options(options)
         with self._lock:
             best: BankEntry | None = None
             best_score = 0.0
-            for entry in reversed(self._index.get(key, [])):
-                if not self._type_ok(entry, qtype) or self._is_stale(entry):
-                    continue
-                score = self._score(entry, option_list)
-                if score > best_score:
-                    best, best_score = entry, score
-            if best is not None and best_score >= self.option_threshold:
-                return best, best_score
+            for lookup_key in keys:
+                for entry in reversed(self._index.get(lookup_key, [])):
+                    if not self._type_ok(entry, qtype) or self._is_stale(entry):
+                        continue
+                    score = self._score(entry, option_list)
+                    if score > best_score:
+                        best, best_score = entry, score
+                if best is not None and best_score >= self.option_threshold:
+                    return best, best_score
 
-            # 带图片指纹的键、以及超长题干（阅读理解）都只做精确匹配
-            if not self.fuzzy or image_hash or len(key) < 6 or len(key) > self.fuzzy_max_chars:
+            # 带图片键的条目、以及超长题干（阅读理解）都只做精确匹配
+            if (
+                not self.fuzzy
+                or image_hash
+                or url_hash
+                or len(key) < 6
+                or len(key) > self.fuzzy_max_chars
+            ):
                 return None, 0.0
 
             for entry in reversed(self._entries):
@@ -375,7 +415,11 @@ class Bank:
     @staticmethod
     def stale_reason(entry: BankEntry) -> str:
         """判断条目是否不可靠，返回原因（空字符串表示正常）。"""
-        if _PLACEHOLDER_RE.search(entry.question) and not entry.image_hash:
+        if (
+            _PLACEHOLDER_RE.search(entry.question)
+            and not entry.image_hash
+            and not entry.image_url_hash
+        ):
             return "图片题无指纹"
         if any(not (option or "").strip() for option in entry.options):
             return "选项有空项"
@@ -421,8 +465,20 @@ class Bank:
         entry.updated = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
         with self._lock:
+            # 同一道题可能通过字节键或 URL 键找到（另一台电脑上字节不同、URL 相同）
+            candidates: list[BankEntry] = []
+            seen_ids: set[int] = set()
+            for key in (entry.key, make_url_key(entry.question, entry.image_url_hash)):
+                if not key:
+                    continue
+                for existing in self._index.get(key, []):
+                    if id(existing) in seen_ids:
+                        continue
+                    seen_ids.add(id(existing))
+                    candidates.append(existing)
+
             target: BankEntry | None = None
-            for existing in self._index.get(entry.key, []):
+            for existing in candidates:
                 if not self._type_ok(existing, entry.qtype):
                     continue
                 if options_similarity(existing.options, entry.options) >= 0.9:
@@ -438,6 +494,13 @@ class Bank:
                 target.explain = entry.explain or target.explain
                 target.source = entry.source
                 target.updated = entry.updated
+                if entry.image_hash and not target.image_hash:
+                    target.image_hash = entry.image_hash
+                    self._index.setdefault(make_key(target.question, entry.image_hash), []).append(target)
+                if entry.image_url_hash and not target.image_url_hash:
+                    target.image_url_hash = entry.image_url_hash
+                    url_key = make_url_key(target.question, entry.image_url_hash)
+                    self._index.setdefault(url_key, []).append(target)
                 self._rewrite_file(Path(target.file or self.default_file))
                 return "updated"
 
@@ -455,6 +518,9 @@ class Bank:
                 fh.write(entry.to_markdown())
             self._entries.append(entry)
             self._index.setdefault(entry.key, []).append(entry)
+            url_key = make_url_key(entry.question, entry.image_url_hash)
+            if url_key and url_key != entry.key:
+                self._index.setdefault(url_key, []).append(entry)
             self._by_file.setdefault(self.default_file, []).append(entry)
             return "created"
 
@@ -495,6 +561,57 @@ class Bank:
         """旧版本留下的不可靠条目（图片题无指纹 / 选项有空项）。"""
         with self._lock:
             return [e for e in self._entries if self._is_stale(e)]
+
+    def attach_image_url(self, entry: BankEntry, url_hash: str) -> bool:
+        """给旧条目补上 URL 键（自愈），让它能被其它电脑共享。返回是否写入了文件。"""
+        if not url_hash:
+            return False
+        with self._lock:
+            if entry.image_url_hash:
+                return False
+            entry.image_url_hash = url_hash
+            key = make_url_key(entry.question, url_hash)
+            if key and entry not in self._index.get(key, []):
+                self._index.setdefault(key, []).append(entry)
+            self._rewrite_file(Path(entry.file or self.default_file))
+            return True
+
+    def merge_image_entries(self, *, dry_run: bool = True) -> list[BankEntry]:
+        """合并「同题干 + 同题型 + 同 URL 键 + 选项相似」的重复条目。
+
+        只处理双方都有 URL 键的条目——字节指纹不同但 URL 相同，才能确定是同一张图。
+        """
+        with self._lock:
+            groups: dict[tuple[str, str, str], list[BankEntry]] = {}
+            for entry in self._entries:
+                if not entry.image_url_hash:
+                    continue
+                group_key = (
+                    normalize_question(entry.question),
+                    entry.qtype,
+                    entry.image_url_hash[:HASH_LEN],
+                )
+                groups.setdefault(group_key, []).append(entry)
+
+            removed: list[BankEntry] = []
+            for entries in groups.values():
+                if len(entries) < 2:
+                    continue
+                keep = max(entries, key=lambda item: (bool(item.answer_text), item.updated))
+                for other in entries:
+                    if other is keep:
+                        continue
+                    if options_similarity(other.options, keep.options) < 0.9:
+                        continue
+                    keep.explain = keep.explain or other.explain
+                    keep.source = keep.source or other.source
+                    if not keep.image_hash and other.image_hash:
+                        keep.image_hash = other.image_hash
+                    removed.append(other)
+            if dry_run or not removed:
+                return removed
+            self._remove_entries(removed)
+            return removed
 
     def purge_stale(self, *, dry_run: bool = True) -> list[BankEntry]:
         """删掉不可靠条目，返回被删（或将被删）的列表。"""

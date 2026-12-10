@@ -23,7 +23,15 @@ from .normalize import (
     ocs_similar_options,
     parse_options,
 )
-from .vision import ImagePart, collect_images, extract_image_sources, images_fingerprint, split_sources
+from .vision import (
+    ImagePart,
+    collect_images,
+    extract_image_sources,
+    images_fingerprint,
+    split_image_urls,
+    split_sources,
+    urls_fingerprint,
+)
 from .websearch import WebResult, WebSearch
 
 log = logging.getLogger("ocs.solver")
@@ -97,6 +105,8 @@ class SearchRequest:
     options: str = ""
     qtype: str = ""
     images: list[str] = field(default_factory=list)
+    # 题干/选项里原始图片 URL（OCS 配置的 image_urls 字段），用于跨设备稳定的图片键
+    image_urls: list[str] = field(default_factory=list)
 
     @classmethod
     def from_params(cls, params: dict[str, Any]) -> "SearchRequest":
@@ -108,9 +118,16 @@ class SearchRequest:
         if qtype not in ("single", "multiple", "judgement", "completion"):
             qtype = ""
         raw_images = params.get("image") or params.get("images") or params.get("img") or ""
+        raw_urls = params.get("image_urls") or params.get("image_url") or params.get("img_urls") or ""
         title = "" if title.lower() in ("undefined", "null") else title
         options = "" if str(options).strip().lower() in ("undefined", "null") else str(options)
-        return cls(title=title, options=options, qtype=qtype, images=split_sources(raw_images))
+        return cls(
+            title=title,
+            options=options,
+            qtype=qtype,
+            images=split_sources(raw_images),
+            image_urls=split_image_urls(raw_urls),
+        )
 
 
 @dataclass
@@ -222,6 +239,8 @@ class Solver:
             or request.qtype == "completion"
         )
         image_key = fingerprint if fingerprint and image_dependent else ""
+        # URL 键只在图片题里用；它不受浏览器重新编码影响，可跨电脑共享缓存
+        url_hash = urls_fingerprint(request.image_urls) if image_key else ""
         # 纯图片题没有文字题干，用一个可读的占位名展示
         display = question or (
             f"[图片题] {fingerprint[:12]}" if fingerprint else (request.title or "（无题干）")
@@ -231,10 +250,16 @@ class Solver:
         entry, score = (None, 0.0)
         if use_cache:
             entry, score = self.bank.lookup(
-                display, option_lines, image_hash=image_key, qtype=request.qtype
+                display,
+                option_lines,
+                image_hash=image_key,
+                url_hash=url_hash,
+                qtype=request.qtype,
             )
         if entry is not None and entry.answer_text:
             self._bump("cache_hits")
+            if url_hash:
+                self._heal_image_url(entry, url_hash)
             log.info("题库命中（%.2f）：%s", score, question[:40])
             return Answer(
                 code=1,
@@ -260,10 +285,16 @@ class Solver:
         with self._lock_for(lock_key):
             if use_cache:
                 entry, score = self.bank.lookup(
-                    display, option_lines, image_hash=image_key, qtype=request.qtype
+                    display,
+                    option_lines,
+                    image_hash=image_key,
+                    url_hash=url_hash,
+                    qtype=request.qtype,
                 )
             if entry is not None and entry.answer_text:
                 self._bump("cache_hits")
+                if url_hash:
+                    self._heal_image_url(entry, url_hash)
                 log.info("题库命中（并发合并，%.2f）：%s", score, question[:40])
                 return Answer(
                     code=1,
@@ -291,6 +322,7 @@ class Solver:
                     options=options,
                     images=images,
                     image_key=image_key,
+                    url_hash=url_hash,
                     started=started,
                 )
             except LLMError as exc:
@@ -313,6 +345,14 @@ class Solver:
                     elapsed_ms=int((time.monotonic() - started) * 1000),
                 )
 
+    def _heal_image_url(self, entry: BankEntry, url_hash: str) -> None:
+        """旧条目命中后补写 URL 键；写盘失败不影响这次作答。"""
+        try:
+            if self.bank.attach_image_url(entry, url_hash):
+                log.info("已为旧图片条目补写图片地址键：%s", entry.question[:40])
+        except OSError as exc:  # pragma: no cover - 磁盘异常
+            log.warning("补写图片地址键失败：%s", exc)
+
     # -- 主流程 -------------------------------------------------------------
 
     def _solve_uncached(
@@ -324,6 +364,7 @@ class Solver:
         options,
         images: list[ImagePart],
         image_key: str,
+        url_hash: str,
         started: float,
     ) -> Answer:
         deadline = started + float(self.cfg.get("behavior.total_timeout", 55))
@@ -399,6 +440,7 @@ class Solver:
             explain=explain,
             source=source,
             image_hash=image_key,
+            image_url_hash=url_hash,
         )
         saved = False
         save_enabled = bool(self.cfg.get("behavior.save_to_bank", True))

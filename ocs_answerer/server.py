@@ -35,6 +35,19 @@ IMAGE_HANDLER_JS = """return (env) => {
   return urls.slice(0, 3);
 }"""
 
+# 只回传图片 URL（不传图），用于题库的「URL 键」：同一张图在不同电脑上字节不同，但 URL 相同。
+IMAGE_URLS_JS = r"""return (env) => {
+  // suggestion_* 里的 URL 已被替换成 [图片N]，原始 title/options 还保留真实地址
+  const text = ((env.title || '') + '\n' + (env.options || ''));
+  const re = /https?:\/\/[^\s\u4e00-\u9fff\uff00-\uffef]+?\.(?:png|jpe?g|gif|bmp|webp|svg)(?:\?[^\s\u4e00-\u9fff\uff00-\uffef]*)?/gi;
+  const seen = [];
+  let match;
+  while ((match = re.exec(text)) !== null) {
+    if (!seen.includes(match[0])) seen.push(match[0]);
+  }
+  return seen.join('\n');
+}"""
+
 # OCS 5.x 的图片题优化要求 data 中必须实际引用 ${images} / ${suggestion_title} /
 # ${suggestion_options}（或 handler 里读取 env.images 等），否则会提示「暂不支持图片」。
 # 这两个 handler 同时兼顾了老版本：没有 suggestion_* 字段时回退到原始 title / options。
@@ -101,6 +114,7 @@ def build_ocs_config(base_url: str) -> list[dict[str, Any]]:
                 "options": {"handler": OPTIONS_FIELD_JS},
                 "type": "${type}",
                 "images": {"handler": IMAGE_HANDLER_JS},
+                "image_urls": {"handler": IMAGE_URLS_JS},
             },
             "handler": RESPONSE_HANDLER_JS,
         }

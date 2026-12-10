@@ -207,8 +207,14 @@ class EndToEndTest(unittest.TestCase):
         self.bank.load()
         self.solver = Solver(self.cfg, self.bank)
 
-    def ask(self, title, options="", qtype="", images=None, **kwargs):
-        request = SearchRequest(title=title, options=options, qtype=qtype, images=list(images or []))
+    def ask(self, title, options="", qtype="", images=None, image_urls=None, **kwargs):
+        request = SearchRequest(
+            title=title,
+            options=options,
+            qtype=qtype,
+            images=list(images or []),
+            image_urls=list(image_urls or []),
+        )
         return self.solver.solve(request, **kwargs)
 
     @staticmethod
@@ -794,6 +800,87 @@ class EndToEndTest(unittest.TestCase):
         plain = Solver._build_user_prompt("普通填空题，没有选项", [], "single", "", "")
         self.assertNotIn("已经给出了选项", plain)
 
+    def test_image_url_key_shared_across_machines(self):
+        """URL 键让「字节不同、URL 相同」的同一张图命中缓存（模拟两台电脑）。"""
+        title = "方程 [图片1] 确定的隐函数 [图片2]"
+        options = "A. [图片3]\nB. [图片4]"
+        url = "https://cdn.example.com/q/123.png"
+
+        first = self.ask(title, options, "single", images=[self.png_data_url(31)], image_urls=[url])
+        self.assertFalse(first.cached, first.msg)
+        calls = len(MockLLM.calls)
+
+        # 另一台电脑：同一个 URL，但浏览器重新编码后的字节不同
+        second = self.ask(title, options, "single", images=[self.png_data_url(32)], image_urls=[url])
+        self.assertTrue(second.cached, "同一 URL 应命中缓存")
+        self.assertEqual(len(MockLLM.calls), calls, "不应再次调用模型")
+
+        text = (self.bank_dir / "default.md").read_text(encoding="utf-8")
+        self.assertIn("- 图片地址:", text)
+        self.assertIn("- 图片指纹:", text)
+
+    def test_legacy_entry_heals_url_key(self):
+        """只有字节指纹的旧条目，命中后自动补 URL 键，之后其它电脑也能命中。"""
+        from ocs_answerer.vision import collect_images, images_fingerprint
+
+        title = "方程 [图片1] 确定的隐函数 [图片2]"
+        options = "A. [图片3]\nB. [图片4]"
+        data = self.png_data_url(41)
+        byte_hash = images_fingerprint(collect_images([data]))
+        url = "https://cdn.example.com/q/legacy.png"
+
+        legacy = self.bank_dir / "legacy.md"
+        legacy.write_text(
+            f"## {title}\n\n- 类型: single\n- 选项:\n  - [图片3]\n  - [图片4]\n"
+            f"- 答案: A\n- 图片指纹: {byte_hash[:16]}\n",
+            encoding="utf-8",
+        )
+        bank = Bank(self.cfg.bank_dir, self.cfg.bank_file)
+        bank.load()
+        solver = Solver(self.cfg, bank)
+        first = solver.solve(
+            SearchRequest(title=title, options=options, qtype="single", images=[data], image_urls=[url])
+        )
+        self.assertTrue(first.cached)
+        self.assertIn("- 图片地址:", legacy.read_text(encoding="utf-8"), "命中后应补写 URL 键")
+
+        # 换一台电脑：字节不同、URL 相同
+        other = Bank(self.cfg.bank_dir, self.cfg.bank_file)
+        other.load()
+        second = Solver(self.cfg, other).solve(
+            SearchRequest(
+                title=title,
+                options=options,
+                qtype="single",
+                images=[self.png_data_url(42)],
+                image_urls=[url],
+            )
+        )
+        self.assertTrue(second.cached, "补写 URL 键后其它电脑也应命中")
+
+    def test_merge_duplicate_image_entries(self):
+        """双方都有相同 URL 键的重复条目可以合并。"""
+        title = "方程 [图片1] 确定的隐函数 [图片2]"
+        path = self.bank_dir / "dupes.md"
+        path.write_text(
+            f"## {title}\n\n- 类型: single\n- 选项:\n  - [图片3]\n  - [图片4]\n"
+            "- 答案: A\n- 图片指纹: aaaaaaaaaaaaaaaa\n- 图片地址: bbbbbbbbbbbbbbbb\n"
+            f"\n## {title}\n\n- 类型: single\n- 选项:\n  - [图片3]\n  - [图片4]\n"
+            "- 答案: A\n- 图片指纹: cccccccccccccccc\n- 图片地址: bbbbbbbbbbbbbbbb\n",
+            encoding="utf-8",
+        )
+        bank = Bank(self.cfg.bank_dir, self.cfg.bank_file)
+        bank.load()
+        self.assertEqual(bank.stats()["entries"], 2)
+        preview = bank.merge_image_entries(dry_run=True)
+        self.assertEqual(len(preview), 1)
+        bank.merge_image_entries(dry_run=False)
+        self.assertEqual(bank.stats()["entries"], 1)
+
+        reloaded = Bank(self.cfg.bank_dir, self.cfg.bank_file)
+        reloaded.load()
+        self.assertEqual(reloaded.stats()["entries"], 1)
+
     def test_http_server(self):
         server = create_server(self.cfg, self.bank, self.solver, "127.0.0.1", 0)
         port = server.server_address[1]
@@ -826,6 +913,22 @@ class EndToEndTest(unittest.TestCase):
         finally:
             server.shutdown()
             server.server_close()
+
+
+class ImageUrlKeyTest(unittest.TestCase):
+    def test_urls_fingerprint(self):
+        from ocs_answerer.vision import urls_fingerprint
+
+        base = ["https://cdn.x/a.png", "https://cdn.x/b.jpg#frag"]
+        self.assertEqual(
+            urls_fingerprint(base),
+            urls_fingerprint(["https://cdn.x/a.png", "//cdn.x/b.jpg"]),
+            "fragment 与协议相对地址应归一化",
+        )
+        self.assertNotEqual(urls_fingerprint(base), urls_fingerprint(base[::-1]), "顺序敏感")
+        self.assertEqual(urls_fingerprint(base + [base[0]]), urls_fingerprint(base), "重复 URL 去重")
+        self.assertEqual(urls_fingerprint([]), "")
+        self.assertEqual(urls_fingerprint(["undefined", ""]), "")
 
 
 class ThinkingConfigTest(unittest.TestCase):

@@ -427,6 +427,14 @@ class ImageOptimizeCompatTest(unittest.TestCase):
         }
         self.assertFalse(self.supports(old))
 
+    def test_config_has_image_urls_field(self):
+        """v1.6 起配置里多一个只回传 URL 的字段，用于跨设备稳定的图片键。"""
+        from ocs_answerer.server import build_ocs_config
+
+        wrapper = build_ocs_config("http://127.0.0.1:8000")[0]
+        self.assertIn("image_urls", wrapper["data"])
+        self.assertIn("handler", wrapper["data"]["image_urls"])
+
     def test_get_method_is_not_supported(self):
         from ocs_answerer.server import build_ocs_config
 
