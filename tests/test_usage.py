@@ -155,6 +155,47 @@ class UsageCostTest(unittest.TestCase):
         self.assertAlmostEqual(record["cost"], 2.0 + 4.0)
         self.assertAlmostEqual(store.snapshot()["totals"]["cost"], 6.0)
 
+    def test_legacy_stats_are_backfilled(self):
+        """1.9 之前的统计没有缓存拆分和花费，加载时补回输入 token 并标记 legacy。"""
+        self.path.write_text(
+            json.dumps(
+                {
+                    "version": 1,
+                    "ips": {
+                        "192.168.1.77": {
+                            "requests": 3,
+                            "answered": 3,
+                            "cache_hits": 1,
+                            "model_calls": 2,
+                            "prompt_tokens": 19774,
+                            "completion_tokens": 4767,
+                            "total_tokens": 24541,
+                            "first_seen": "2026-12-11 19:31:01",
+                            "last_seen": "2026-12-11 19:32:31",
+                        }
+                    },
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        store = UsageStore(self.path, prices=PriceTable(default=Prices()))
+        record = store.snapshot()["ips"]["192.168.1.77"]
+        self.assertEqual(record["cache_hit_tokens"], 0)
+        self.assertEqual(record["cache_miss_tokens"], 19774, "历史总输入按未命中回填")
+        self.assertEqual(record["cost"], 0)
+        self.assertTrue(record["legacy"])
+
+        # 新请求照常计价，历史标记保留（提示花费不含历史部分）
+        usage = RequestUsage(ip="192.168.1.77", answered=True)
+        usage.calls = [
+            TokenCall(at=datetime(2026, 12, 11, 10, 0, tzinfo=BEIJING), miss_tokens=1_000_000)
+        ]
+        store.commit(usage)
+        record = store.snapshot()["ips"]["192.168.1.77"]
+        self.assertAlmostEqual(record["cost"], 2.0)
+        self.assertTrue(record["legacy"])
+
     def test_store_without_prices_has_zero_cost(self):
         store = UsageStore(self.path)
         usage = RequestUsage(ip="10.0.0.5", answered=True)

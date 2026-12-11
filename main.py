@@ -314,6 +314,9 @@ def cmd_stats(args) -> int:
         return "".join(_pad(value, width, right) for value, (_, width, right) in zip(values, columns))
 
     def values_of(record: dict) -> list[str]:
+        cost = float(record.get("cost") or 0)
+        # 历史数据（1.9 之前）没有计价依据，显示「-」而不是 0，免得误以为免费
+        cost_text = "-" if record.get("legacy") and not cost else f"{cost:.4f}"
         return [
             f"{record.get('requests', 0)}",
             f"{record.get('cache_hits', 0)}",
@@ -321,7 +324,7 @@ def cmd_stats(args) -> int:
             f"{record.get('cache_hit_tokens', 0):,}",
             f"{record.get('cache_miss_tokens', 0):,}",
             f"{record.get('completion_tokens', 0):,}",
-            f"{float(record.get('cost') or 0):.4f}",
+            cost_text,
         ]
 
     for ip, record in ips.items():
@@ -333,6 +336,11 @@ def cmd_stats(args) -> int:
     pricing = snapshot.get("pricing") or {}
     if not pricing.get("enabled"):
         print("\n[提示] 未配置价格表（[pricing] enabled = false），花费列不计算。")
+    if any(record.get("legacy") for record in ips.values()):
+        print(
+            "\n[说明] 花费为「-」的是 1.9 之前的历史请求：当时没拆缓存命中、也没有单价，"
+            "只补回了总输入 token。"
+        )
     print(f"\n统计文件：{store.path}")
     return 0
 

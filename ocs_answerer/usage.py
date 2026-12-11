@@ -166,8 +166,24 @@ class UsageStore:
             log.warning("统计文件读取失败（将重新累计）：%s", exc)
             return
         ips = data.get("ips")
-        if isinstance(ips, dict):
-            self._ips = {str(k): dict(v) for k, v in ips.items() if isinstance(v, dict)}
+        if not isinstance(ips, dict):
+            return
+        self._ips = {}
+        for ip, record in ips.items():
+            if not isinstance(record, dict):
+                continue
+            item = dict(record)
+            # 1.9 之前只记了总输入 token，没拆缓存命中：按全未命中回填，
+            # 至少让 token 列不为 0（花费仍按 0 显示为「-」，避免给出假金额）。
+            if "cache_hit_tokens" not in item and "cache_miss_tokens" not in item:
+                prompt = _as_int(item.get("prompt_tokens"))
+                if prompt:
+                    item["cache_hit_tokens"] = 0
+                    item["cache_miss_tokens"] = prompt
+            if "cost" not in item:
+                item["cost"] = 0.0
+                item["legacy"] = True
+            self._ips[str(ip)] = item
 
     def cost_of(self, usage: RequestUsage) -> float:
         """按每次调用的发生时刻与所用模型计价。"""
