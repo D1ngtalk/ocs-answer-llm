@@ -46,11 +46,11 @@ class DashboardTest(unittest.TestCase):
     def test_frame_has_logo_links_and_stats(self):
         frame = render_frame(
             snapshot(), urls=URLS, log_file="data/logs/ocs-20261211-211239.log",
-            uptime="00:01:23", width=120,
+            uptime="00:01:23", width=120, bank_entries=1936,
         )
         self.assertTrue(frame.startswith(LOGO.splitlines()[0]), "顶部应是艺术字标识")
         for text in ("状态页", "题库配置", "日志文件", "ocs-20261211-211239.log",
-                     "题库命中率", "API缓存率", "已运行 00:01:23", "客厅电脑"):
+                     "题库命中率", "API缓存率", "已运行 00:01:23", "题库 1936 条", "客厅电脑"):
             self.assertIn(text, frame)
 
     def test_every_line_fits_width(self):
@@ -70,6 +70,25 @@ class DashboardTest(unittest.TestCase):
         )
         self.assertTrue(frame.startswith("OCS ANSWER"))
         self.assertNotIn(LOGO.splitlines()[1], frame)
+
+    def test_height_is_capped(self):
+        """窗口太矮时不能把整屏刷出滚动区，超出部分裁掉并提示。"""
+        frame = render_frame(
+            snapshot(), urls=URLS, log_file="data/logs/x.log",
+            uptime="00:00:22", width=120, height=12, bank_entries=1936,
+        )
+        lines = frame.splitlines()
+        self.assertLessEqual(len(lines), 12)
+        self.assertTrue(lines[0].startswith("OCS ANSWER"), "矮窗口用单行标识")
+        self.assertIn("超出窗口高度", frame)
+
+    def test_height_keeps_full_logo_when_roomy(self):
+        frame = render_frame(
+            snapshot(), urls=URLS, log_file="data/logs/x.log",
+            uptime="00:00:22", width=120, height=40, bank_entries=3,
+        )
+        self.assertTrue(frame.startswith(LOGO.splitlines()[0]))
+        self.assertIn("题库 3 条", frame)
 
     def test_no_stats_message(self):
         frame = render_frame(

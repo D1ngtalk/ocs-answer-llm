@@ -28,6 +28,7 @@ if sys.version_info < (3, 11):
     )
     raise SystemExit(1)
 
+from ocs_answerer.dashboard import enter_fullscreen, leave_fullscreen
 from ocs_answerer.report import (
     clip as _clip,
     display_width as _display_width,
@@ -292,6 +293,7 @@ def cmd_bank(args) -> int:
 
 def _watch_stats(store: UsageStore, interval: float = 1.0) -> None:
     """每秒重读统计文件并整屏重绘，Ctrl+C 退出。"""
+    enter_fullscreen()
     try:
         while True:
             snapshot = UsageStore(store.path, prices=store.prices).snapshot()
@@ -299,7 +301,7 @@ def _watch_stats(store: UsageStore, interval: float = 1.0) -> None:
             is_tty = sys.stdout.isatty()
             columns = shutil.get_terminal_size(fallback=(120, 30)).columns
             if is_tty:
-                sys.stdout.write("\033[2J\033[H")
+                sys.stdout.write("\033[H\033[2J")
             title = f"实时统计（每 {interval:g} 秒刷新，Ctrl+C 退出）"
             print(_clip(title, columns) if columns else title)
             if ips:
@@ -312,6 +314,8 @@ def _watch_stats(store: UsageStore, interval: float = 1.0) -> None:
             time.sleep(interval)
     except KeyboardInterrupt:
         print("\n已停止刷新")
+    finally:
+        leave_fullscreen()
 
 
 def cmd_stats(args) -> int:

@@ -484,6 +484,7 @@ def serve_forever(
                     "题库配置": f"{url}/api/ocs-config",
                 },
                 log_file=log_file,
+                bank_entries=lambda: int(bank.stats()["entries"]),
             )
         except KeyboardInterrupt:
             log.info("正在关闭服务…")
