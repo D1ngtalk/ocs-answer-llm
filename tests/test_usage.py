@@ -233,9 +233,37 @@ model = "mock-model"
     def test_rt_flag(self):
         import main
 
-        args = main.build_parser().parse_args(["stats", "-rt"])
+        args = main.build_parser().parse_args(["stats", "--rt"])
         self.assertTrue(args.rt)
         self.assertFalse(main.build_parser().parse_args(["stats"]).rt)
+
+    def test_narrow_layout_wraps_without_overflow(self):
+        """窄终端下改成逐 IP 分行，任何一行都不能超过终端宽度。"""
+        import main
+
+        snapshot = UsageStore(self.stats_path, prices=PriceTable(default=Prices())).snapshot()
+        for width in (40, 60, 80):
+            text = main._render_stats(
+                snapshot["ips"], snapshot["totals"], full=True,
+                pricing=snapshot["pricing"], width=width,
+            )
+            for line in text.splitlines():
+                self.assertLessEqual(
+                    main._display_width(line), width, f"width={width} 超宽：{line!r}"
+                )
+            for label in ("请求", "题库", "API", "花费", "模型", "输入", "输出", "合计"):
+                self.assertIn(label, text)
+
+    def test_wide_layout_uses_table(self):
+        import main
+
+        snapshot = UsageStore(self.stats_path, prices=PriceTable(default=Prices())).snapshot()
+        text = main._render_stats(
+            snapshot["ips"], snapshot["totals"], full=True,
+            pricing=snapshot["pricing"], width=200,
+        )
+        self.assertIn("最后调用", text)
+        self.assertIn("IP ", text)
 
     def test_reset_keeps_aliases(self):
         import contextlib

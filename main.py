@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import sys
 import time
 import unicodedata
@@ -295,14 +296,69 @@ def _display_width(text: str) -> int:
     return sum(2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1 for ch in str(text))
 
 
+def _pack_segments(segments: list[str], width: int, indent: str = "  ") -> list[str]:
+    """把若干「标签 值」片段按宽度贪心折行。"""
+    lines: list[str] = []
+    current = ""
+    limit = max(width - _display_width(indent), 20)
+    for segment in segments:
+        candidate = f"{current}   {segment}" if current else segment
+        if _display_width(candidate) <= limit:
+            current = candidate
+            continue
+        if current:
+            lines.append(indent + current)
+        current = segment
+    if current:
+        lines.append(indent + current)
+    return lines or [indent]
+
+
+def _render_card(ips: dict[str, dict], totals: dict, *, pricing: dict, width: int) -> str:
+    """窄屏用：每个 IP 占一块，指标折行，保证一行不超过终端宽度。"""
+    def block(title: str, record: dict) -> list[str]:
+        cost = float(record.get("cost") or 0)
+        cost_text = "-" if record.get("legacy") and not cost else f"{cost:.4f}"
+        segments = [
+            f"请求 {record.get('requests', 0)}",
+            f"题库 {float(record.get('bank_hit_rate') or 0) * 100:.1f}%",
+            f"API {float(record.get('api_cache_hit_rate') or 0) * 100:.1f}%",
+            f"花费 {cost_text}",
+            f"模型 {record.get('model_calls', 0)}",
+            f"命中 {record.get('cache_hits', 0)}",
+            f"输入 {record.get('cache_hit_tokens', 0):,}/{record.get('cache_miss_tokens', 0):,}",
+            f"输出 {record.get('completion_tokens', 0):,}",
+            f"合计 {record.get('total_tokens', 0):,}",
+            f"最后 {record.get('last_seen', '') or '-'}",
+        ]
+        return [_clip(title, width), *_pack_segments(segments, width)]
+
+    lines: list[str] = []
+    for ip, record in ips.items():
+        alias = record.get("alias", "")
+        title = f"{ip}  {alias}".rstrip()
+        lines.extend(block(title, record))
+        lines.append("")
+    lines.extend(block("合计", totals))
+    if not pricing.get("enabled"):
+        lines.extend(["", "[提示] 未配置价格表，花费列不计算。"])
+    if any(record.get("legacy") and not float(record.get("cost") or 0) for record in ips.values()):
+        lines.extend(["", "[说明] 花费为「-」的是 1.9 之前的历史请求，未计价。"])
+    return "\n".join(lines)
+
+
 def _render_stats(
     ips: dict[str, dict],
     totals: dict,
     *,
     full: bool,
     pricing: dict,
+    width: int | None = None,
 ) -> str:
-    """把统计渲染成表格文本；列宽固定，分隔线按整表宽度生成。"""
+    """把统计渲染成表格文本；列宽固定，分隔线按整表宽度生成。
+
+    传了 ``width`` 且表格放不下时，自动切换成逐 IP 分行的窄屏布局。
+    """
 
     def cost_text(record: dict) -> str:
         cost = float(record.get("cost") or 0)
@@ -337,6 +393,9 @@ def _render_stats(
         len(gap) for gap in gaps
     )
 
+    if width is not None and table_width > width:
+        return _render_card(ips, totals, pricing=pricing, width=width)
+
     def line(record_or_ip: str, record: dict) -> str:
         parts: list[str] = []
         for index, (_name, width, right, value_fn) in enumerate(columns):
@@ -345,8 +404,6 @@ def _render_stats(
                 parts.append(gaps[index])
         return "".join(parts).rstrip()
 
-    header = line("", {name: "" for name, _w, _r, _f in columns})
-    # 表头用列名单独渲染，避免被取值函数吃掉
     header = "".join(
         _pad(name, width, right) + (gaps[index] if index < len(gaps) else "")
         for index, (name, width, right, _fn) in enumerate(columns)
@@ -379,12 +436,15 @@ def _watch_stats(store: UsageStore, interval: float = 1.0) -> None:
         while True:
             snapshot = UsageStore(store.path, prices=store.prices).snapshot()
             ips = snapshot["ips"]
-            if sys.stdout.isatty():
+            is_tty = sys.stdout.isatty()
+            columns = shutil.get_terminal_size(fallback=(100, 24)).columns if is_tty else None
+            if is_tty:
                 sys.stdout.write("\033[2J\033[H")
-            print(f"实时统计（每 {interval:g} 秒刷新，Ctrl+C 退出）")
+            title = f"实时统计（每 {interval:g} 秒刷新，Ctrl+C 退出）"
+            print(_clip(title, columns) if columns else title)
             if ips:
                 print(_render_stats(ips, snapshot["totals"], full=True,
-                                    pricing=snapshot.get("pricing") or {}))
+                                    pricing=snapshot.get("pricing") or {}, width=columns))
             else:
                 print("暂无数据")
             print(f"\n统计文件：{store.path}")
@@ -512,10 +572,10 @@ def build_parser() -> argparse.ArgumentParser:
     stats.add_argument("--reset", action="store_true", help="清空统计")
     stats.add_argument("--full", action="store_true", help="显示完整数据（缓存命中、模型调用与 token 明细）")
     stats.add_argument(
-        "-rt",
+        "--rt",
         dest="rt",
         action="store_true",
-        help="持续刷新（每秒重绘完整统计，Ctrl+C 退出）",
+        help="持续刷新（每秒重绘完整统计，按终端宽度自适应，Ctrl+C 退出）",
     )
     stats.set_defaults(func=cmd_stats)
 
