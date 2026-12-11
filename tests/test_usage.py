@@ -197,7 +197,7 @@ model = "mock-model"
 
     def test_default_is_compact(self):
         output = self.run_stats(False)
-        for column in ("IP", "别名", "请求", "题库%", "API%", "花费(元)"):
+        for column in ("IP", "别名", "请求", "题库命中率", "API缓存率", "花费(元)"):
             self.assertIn(column, output)
         self.assertIn("客厅电脑", output)
         header = output.splitlines()[0]
@@ -207,14 +207,14 @@ model = "mock-model"
 
     def test_full_shows_details(self):
         output = self.run_stats(True)
-        for column in ("缓存命中", "模型调用", "命中输入", "未命中输入", "输出", "总Token"):
+        for column in ("缓存", "模型", "命中输入", "未命中输入", "输出", "总Token"):
             self.assertIn(column, output)
         self.assertNotIn("--full 可查看", output)
         self.assertIn("1,100", output)
         import main
 
         header = output.splitlines()[0]
-        self.assertLessEqual(main._display_width(header), 118, "完整表要压到常见终端宽度以内")
+        self.assertLessEqual(main._display_width(header), 111, "完整表要压到常见终端宽度以内")
 
     def test_separator_matches_rows(self):
         """分隔线要和数据行等宽（中文字符按两列算）。"""
@@ -232,7 +232,7 @@ model = "mock-model"
 
     def test_cost_has_gap_before_last_seen(self):
         output = self.run_stats(False)
-        self.assertRegex(output, r"\d\.\d{4} {2,}\d{4}-\d{2}-\d{2}")
+        self.assertRegex(output, r"\d\.\d{4} {2,}\d{2}-\d{2} \d{2}:\d{2}")
 
     def test_rt_flag(self):
         import main
