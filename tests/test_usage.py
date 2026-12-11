@@ -207,14 +207,14 @@ model = "mock-model"
 
     def test_full_shows_details(self):
         output = self.run_stats(True)
-        for column in ("缓存", "模型", "命中tok", "未命中tok", "输出", "Tokens"):
+        for column in ("缓存命中", "模型调用", "命中输入", "未命中输入", "输出", "总Token"):
             self.assertIn(column, output)
         self.assertNotIn("--full 可查看", output)
         self.assertIn("1,100", output)
         import main
 
         header = output.splitlines()[0]
-        self.assertLessEqual(main._display_width(header), 110, "完整表也应压缩到 110 列以内")
+        self.assertLessEqual(main._display_width(header), 118, "完整表要压到常见终端宽度以内")
 
     def test_separator_matches_rows(self):
         """分隔线要和数据行等宽（中文字符按两列算）。"""

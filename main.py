@@ -374,18 +374,19 @@ def _render_stats(
     ]
     if full:
         specs += [
-            ("缓存", 4, 8, True, lambda ip, r: f"{r.get('cache_hits', 0)}"),
-            ("模型", 4, 8, True, lambda ip, r: f"{r.get('model_calls', 0)}"),
-            ("命中tok", 6, 12, True, lambda ip, r: f"{r.get('cache_hit_tokens', 0):,}"),
-            ("未命中tok", 9, 14, True, lambda ip, r: f"{r.get('cache_miss_tokens', 0):,}"),
+            ("缓存命中", 4, 8, True, lambda ip, r: f"{r.get('cache_hits', 0)}"),
+            ("模型调用", 4, 8, True, lambda ip, r: f"{r.get('model_calls', 0)}"),
+            ("命中输入", 6, 12, True, lambda ip, r: f"{r.get('cache_hit_tokens', 0):,}"),
+            ("未命中输入", 9, 14, True, lambda ip, r: f"{r.get('cache_miss_tokens', 0):,}"),
             ("输出", 4, 10, True, lambda ip, r: f"{r.get('completion_tokens', 0):,}"),
-            ("Tokens", 6, 12, True, lambda ip, r: f"{r.get('total_tokens', 0):,}"),
+            ("总Token", 6, 12, True, lambda ip, r: f"{r.get('total_tokens', 0):,}"),
         ]
     specs += [
         ("题库%", 5, 8, True, lambda ip, r: f"{float(r.get('bank_hit_rate') or 0) * 100:.1f}%"),
         ("API%", 4, 8, True, lambda ip, r: f"{float(r.get('api_cache_hit_rate') or 0) * 100:.1f}%"),
         ("花费(元)", 8, 11, True, lambda ip, r: cost_text(r)),
-        ("最后调用", 8, 19, False, lambda ip, r: str(r.get("last_seen", ""))),
+        # 精确到分钟就够了，秒会让整表再宽 3 列
+        ("最后调用", 8, 16, False, lambda ip, r: str(r.get("last_seen", ""))[:16]),
     ]
 
     def column_width(name: str, low: int, high: int, value_fn: Any) -> int:
