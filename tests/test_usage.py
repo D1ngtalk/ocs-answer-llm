@@ -212,6 +212,31 @@ model = "mock-model"
         self.assertNotIn("--full 可查看", output)
         self.assertIn("1,100", output)
 
+    def test_separator_matches_rows(self):
+        """分隔线要和数据行等宽（中文字符按两列算）。"""
+        import main
+
+        output = self.run_stats(True)
+        table = [
+            line
+            for line in output.splitlines()
+            if line.startswith("IP ") or line.startswith("-") or "192.168.50.77" in line
+        ]
+        self.assertTrue(table)
+        widths = {main._display_width(line) for line in table if line.startswith("-") or "192.168.50.77" in line}
+        self.assertEqual(len(widths), 1, f"分隔线与数据行宽度不一致：{[main._display_width(x) for x in table]}")
+
+    def test_cost_has_gap_before_last_seen(self):
+        output = self.run_stats(False)
+        self.assertRegex(output, r"\d\.\d{4} {2,}\d{4}-\d{2}-\d{2}")
+
+    def test_rt_flag(self):
+        import main
+
+        args = main.build_parser().parse_args(["stats", "-rt"])
+        self.assertTrue(args.rt)
+        self.assertFalse(main.build_parser().parse_args(["stats"]).rt)
+
     def test_reset_keeps_aliases(self):
         import contextlib
         import io

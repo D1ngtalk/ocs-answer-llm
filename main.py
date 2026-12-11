@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
 import unicodedata
 from pathlib import Path
 
@@ -34,7 +35,7 @@ from ocs_answerer.pricing import from_config as pricing_from_config
 from ocs_answerer.server import build_ocs_config, serve_forever
 from ocs_answerer.setup_wizard import run_wizard
 from ocs_answerer.solver import SearchRequest, Solver
-from ocs_answerer.usage import from_config as usage_from_config
+from ocs_answerer.usage import UsageStore, from_config as usage_from_config
 
 
 def _bootstrap(args) -> tuple[Config, Bank, Solver]:
@@ -290,39 +291,30 @@ def _clip(text: str, width: int) -> str:
     return text
 
 
-def cmd_stats(args) -> int:
-    """按来源 IP 查看调用量、缓存命中与 token 消耗。"""
-    cfg = Config.load(args.config)
-    store = usage_from_config(cfg)
-    if store is None:
-        print("[统计] 未开启：在 config.toml 的 [server] 里填写 ip_stats_file 即可")
-        return 0
-    if args.reset:
-        store.reset()
-        print(f"[统计] 已清空，文件：{store.path}")
-        return 0
+def _display_width(text: str) -> int:
+    return sum(2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1 for ch in str(text))
 
-    snapshot = store.snapshot()
-    if args.json:
-        print(json.dumps(snapshot, ensure_ascii=False, indent=2))
-        return 0
 
-    ips = snapshot["ips"]
-    if not ips:
-        print(f"[统计] 暂无数据（{store.path}）")
-        return 0
+def _render_stats(
+    ips: dict[str, dict],
+    totals: dict,
+    *,
+    full: bool,
+    pricing: dict,
+) -> str:
+    """把统计渲染成表格文本；列宽固定，分隔线按整表宽度生成。"""
 
     def cost_text(record: dict) -> str:
         cost = float(record.get("cost") or 0)
         # 历史数据（1.9 之前）没有计价依据，显示「-」而不是 0，免得误以为免费
         return "-" if record.get("legacy") and not cost else f"{cost:.4f}"
 
-    columns = [
+    columns: list[tuple[str, int, bool, Any]] = [
         ("IP", 16, False, lambda ip, r: ip),
         ("别名", 14, False, lambda ip, r: _clip(r.get("alias", ""), 14)),
         ("请求", 6, True, lambda ip, r: f"{r.get('requests', 0)}"),
     ]
-    if args.full:
+    if full:
         columns += [
             ("命中缓存", 10, True, lambda ip, r: f"{r.get('cache_hits', 0)}"),
             ("模型调用", 10, True, lambda ip, r: f"{r.get('model_calls', 0)}"),
@@ -338,36 +330,100 @@ def cmd_stats(args) -> int:
         ("最后调用", 19, False, lambda ip, r: str(r.get("last_seen", ""))),
     ]
 
-    def row(ip: str, record: dict) -> str:
-        return " ".join(
-            _pad(value_fn(ip, record), width, right)
-            for _name, width, right, value_fn in columns
-        ).rstrip()
+    gaps = [" "] * (len(columns) - 1)
+    if gaps:
+        gaps[-1] = "   "  # 花费和最后调用之间留宽一点
+    table_width = sum(width for _name, width, _right, _fn in columns) + sum(
+        len(gap) for gap in gaps
+    )
 
-    header = " ".join(_pad(name, width, right) for name, width, right, _fn in columns).rstrip()
-    print(header)
-    print("-" * len(header))
+    def line(record_or_ip: str, record: dict) -> str:
+        parts: list[str] = []
+        for index, (_name, width, right, value_fn) in enumerate(columns):
+            parts.append(_pad(value_fn(record_or_ip, record), width, right))
+            if index < len(gaps):
+                parts.append(gaps[index])
+        return "".join(parts).rstrip()
 
+    header = line("", {name: "" for name, _w, _r, _f in columns})
+    # 表头用列名单独渲染，避免被取值函数吃掉
+    header = "".join(
+        _pad(name, width, right) + (gaps[index] if index < len(gaps) else "")
+        for index, (name, width, right, _fn) in enumerate(columns)
+    ).rstrip()
+
+    lines = [header, "-" * table_width]
     for ip, record in ips.items():
-        print(row(ip, record))
+        lines.append(line(ip, record))
+    lines.append("-" * table_width)
+    lines.append(line("合计", totals))
 
-    totals = snapshot["totals"]
-    print("-" * len(header))
-    print(row("合计", totals))
-    if not args.full:
-        print("\n[提示] 加 --full 可查看缓存命中、模型调用次数与 token 明细。")
-
-    pricing = snapshot.get("pricing") or {}
     if not pricing.get("enabled"):
-        print("\n[提示] 未配置价格表（[pricing] enabled = false），花费列不计算。")
+        lines.append("")
+        lines.append("[提示] 未配置价格表（[pricing] enabled = false），花费列不计算。")
     if any(
         record.get("legacy") and not float(record.get("cost") or 0)
         for record in ips.values()
     ):
-        print(
-            "\n[说明] 花费为「-」的是 1.9 之前的历史请求：当时没拆缓存命中、也没有单价，"
+        lines.append("")
+        lines.append(
+            "[说明] 花费为「-」的是 1.9 之前的历史请求：当时没拆缓存命中、也没有单价，"
             "只补回了总输入 token。"
         )
+    return "\n".join(lines)
+
+
+def _watch_stats(store: UsageStore, interval: float = 1.0) -> None:
+    """每秒重读统计文件并整屏重绘，Ctrl+C 退出。"""
+    try:
+        while True:
+            snapshot = UsageStore(store.path, prices=store.prices).snapshot()
+            ips = snapshot["ips"]
+            if sys.stdout.isatty():
+                sys.stdout.write("\033[2J\033[H")
+            print(f"实时统计（每 {interval:g} 秒刷新，Ctrl+C 退出）")
+            if ips:
+                print(_render_stats(ips, snapshot["totals"], full=True,
+                                    pricing=snapshot.get("pricing") or {}))
+            else:
+                print("暂无数据")
+            print(f"\n统计文件：{store.path}")
+            sys.stdout.flush()
+            time.sleep(interval)
+    except KeyboardInterrupt:
+        print("\n已停止刷新")
+
+
+def cmd_stats(args) -> int:
+    """按来源 IP 查看调用量、缓存命中与 token 消耗。"""
+    cfg = Config.load(args.config)
+    store = usage_from_config(cfg)
+    if store is None:
+        print("[统计] 未开启：在 config.toml 的 [server] 里填写 ip_stats_file 即可")
+        return 0
+    if args.reset:
+        store.reset()
+        print(f"[统计] 已清空，文件：{store.path}")
+        return 0
+
+    if getattr(args, "rt", False):
+        _watch_stats(store)
+        return 0
+
+    snapshot = store.snapshot()
+    if args.json:
+        print(json.dumps(snapshot, ensure_ascii=False, indent=2))
+        return 0
+
+    ips = snapshot["ips"]
+    if not ips:
+        print(f"[统计] 暂无数据（{store.path}）")
+        return 0
+
+    text = _render_stats(ips, snapshot["totals"], full=args.full, pricing=snapshot.get("pricing") or {})
+    print(text)
+    if not args.full:
+        print("\n[提示] 加 --full 可查看缓存命中、模型调用次数与 token 明细。")
     print(f"\n统计文件：{store.path}")
     return 0
 
@@ -455,6 +511,12 @@ def build_parser() -> argparse.ArgumentParser:
     stats.add_argument("--json", action="store_true", help="以 JSON 输出")
     stats.add_argument("--reset", action="store_true", help="清空统计")
     stats.add_argument("--full", action="store_true", help="显示完整数据（缓存命中、模型调用与 token 明细）")
+    stats.add_argument(
+        "-rt",
+        dest="rt",
+        action="store_true",
+        help="持续刷新（每秒重绘完整统计，Ctrl+C 退出）",
+    )
     stats.set_defaults(func=cmd_stats)
 
     bank = sub.add_parser("bank", help="查看题库")
