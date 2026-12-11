@@ -350,7 +350,7 @@ return (env) => {
 - 缓存命中 token 与未命中分开记（`prompt_cache_hit_tokens` / `prompt_cache_miss_tokens`），因为两者单价差 50 倍；
 - **按每次调用发生的时刻计价**，跨高峰/空闲边界的请求也能算准；
 - 每次请求结束立即落盘（原子替换），进程被杀不会丢已完成的统计；
-- 查看：`python main.py stats`（表格）、`GET /api/usage`（JSON）；
+- 查看：`python main.py stats`（精简表格：IP、别名、请求、题库命中率、API 缓存率、花费、最后调用；加 `--full` 看命中次数与 token 明细）、`GET /api/usage`（JSON）；
 - IP 可起别名（存在 `ip_usage.json` 的 `aliases` 里，`stats` 表格单独一列显示），换设备后 IP 变了记得改；`stats --reset` 只清计数，别名保留；
 - 想关掉统计：把 `server.ip_stats_file` 留空。
 
@@ -399,7 +399,8 @@ python main.py ask "看图作答" -i ./题目.png --no-cache
 python main.py bank -q 网络 -n 10    # 查题库
 python main.py bank --purge-stale    # 预览旧版无效条目（加 --yes 才删除，会先备份 .bak）
 python main.py bank --forget 关键词   # 删掉匹配的缓存，让它重新作答（同样要 --yes）
-python main.py stats                 # 按来源 IP 看调用量、token 与花费
+python main.py stats                 # 按来源 IP 看请求数、命中率与花费
+python main.py stats --full          # 完整数据（缓存命中、模型调用、token 明细）
 python main.py stats --reset         # 清空统计（别名会保留）
 python main.py alias 192.168.1.5 客厅电脑   # 给 IP 起别名
 python main.py alias                 # 列出全部别名

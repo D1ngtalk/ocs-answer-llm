@@ -312,53 +312,58 @@ def cmd_stats(args) -> int:
         print(f"[统计] 暂无数据（{store.path}）")
         return 0
 
-    columns = (
-        ("IP", 16, False),
-        ("别名", 14, False),
-        ("请求", 6, True),
-        ("命中缓存", 10, True),
-        ("模型调用", 10, True),
-        ("输入(命中)", 12, True),
-        ("输入(未命中)", 14, True),
-        ("输出", 10, True),
-        ("花费(元)", 11, True),
-        ("题库命中率", 12, True),
-        ("API缓存率", 11, True),
-    )
-    header = "".join(_pad(name, width, right) for name, width, right in columns) + "  最后调用"
-    print(header)
-    print("-" * (len(header) + 8))
-
-    def row(values: list[str]) -> str:
-        return "".join(_pad(value, width, right) for value, (_, width, right) in zip(values, columns))
-
-    def values_of(record: dict) -> list[str]:
+    def cost_text(record: dict) -> str:
         cost = float(record.get("cost") or 0)
         # 历史数据（1.9 之前）没有计价依据，显示「-」而不是 0，免得误以为免费
-        cost_text = "-" if record.get("legacy") and not cost else f"{cost:.4f}"
-        return [
-            f"{record.get('requests', 0)}",
-            f"{record.get('cache_hits', 0)}",
-            f"{record.get('model_calls', 0)}",
-            f"{record.get('cache_hit_tokens', 0):,}",
-            f"{record.get('cache_miss_tokens', 0):,}",
-            f"{record.get('completion_tokens', 0):,}",
-            cost_text,
-            f"{float(record.get('bank_hit_rate') or 0) * 100:.1f}%",
-            f"{float(record.get('api_cache_hit_rate') or 0) * 100:.1f}%",
+        return "-" if record.get("legacy") and not cost else f"{cost:.4f}"
+
+    columns = [
+        ("IP", 16, False, lambda ip, r: ip),
+        ("别名", 14, False, lambda ip, r: _clip(r.get("alias", ""), 14)),
+        ("请求", 6, True, lambda ip, r: f"{r.get('requests', 0)}"),
+    ]
+    if args.full:
+        columns += [
+            ("命中缓存", 10, True, lambda ip, r: f"{r.get('cache_hits', 0)}"),
+            ("模型调用", 10, True, lambda ip, r: f"{r.get('model_calls', 0)}"),
+            ("输入(命中)", 12, True, lambda ip, r: f"{r.get('cache_hit_tokens', 0):,}"),
+            ("输入(未命中)", 14, True, lambda ip, r: f"{r.get('cache_miss_tokens', 0):,}"),
+            ("输出", 10, True, lambda ip, r: f"{r.get('completion_tokens', 0):,}"),
+            ("合计Token", 12, True, lambda ip, r: f"{r.get('total_tokens', 0):,}"),
         ]
+    columns += [
+        ("题库命中率", 12, True, lambda ip, r: f"{float(r.get('bank_hit_rate') or 0) * 100:.1f}%"),
+        ("API缓存率", 11, True, lambda ip, r: f"{float(r.get('api_cache_hit_rate') or 0) * 100:.1f}%"),
+        ("花费(元)", 11, True, lambda ip, r: cost_text(r)),
+        ("最后调用", 19, False, lambda ip, r: str(r.get("last_seen", ""))),
+    ]
+
+    def row(ip: str, record: dict) -> str:
+        return " ".join(
+            _pad(value_fn(ip, record), width, right)
+            for _name, width, right, value_fn in columns
+        ).rstrip()
+
+    header = " ".join(_pad(name, width, right) for name, width, right, _fn in columns).rstrip()
+    print(header)
+    print("-" * len(header))
 
     for ip, record in ips.items():
-        alias = _clip(record.get("alias", ""), columns[1][1])
-        print(row([ip, alias, *values_of(record)]) + f"  {record.get('last_seen', '')}")
+        print(row(ip, record))
+
     totals = snapshot["totals"]
-    print("-" * (len(header) + 8))
-    print(row(["合计", "", *values_of(totals)]))
+    print("-" * len(header))
+    print(row("合计", totals))
+    if not args.full:
+        print("\n[提示] 加 --full 可查看缓存命中、模型调用次数与 token 明细。")
 
     pricing = snapshot.get("pricing") or {}
     if not pricing.get("enabled"):
         print("\n[提示] 未配置价格表（[pricing] enabled = false），花费列不计算。")
-    if any(record.get("legacy") for record in ips.values()):
+    if any(
+        record.get("legacy") and not float(record.get("cost") or 0)
+        for record in ips.values()
+    ):
         print(
             "\n[说明] 花费为「-」的是 1.9 之前的历史请求：当时没拆缓存命中、也没有单价，"
             "只补回了总输入 token。"
@@ -449,6 +454,7 @@ def build_parser() -> argparse.ArgumentParser:
     stats = sub.add_parser("stats", help="按来源 IP 查看调用量与 token 消耗")
     stats.add_argument("--json", action="store_true", help="以 JSON 输出")
     stats.add_argument("--reset", action="store_true", help="清空统计")
+    stats.add_argument("--full", action="store_true", help="显示完整数据（缓存命中、模型调用与 token 明细）")
     stats.set_defaults(func=cmd_stats)
 
     bank = sub.add_parser("bank", help="查看题库")

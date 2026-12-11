@@ -143,6 +143,87 @@ class AliasTest(unittest.TestCase):
         self.assertEqual(store.aliases()["1.2.3.4"], "正常")
 
 
+class StatsCommandTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.stats_path = self.root / "ip_usage.json"
+        self.config = self.root / "config.toml"
+        self.config.write_text(
+            f"""
+[server]
+ip_stats_file = "{self.stats_path.as_posix()}"
+
+[llm]
+provider = "mock"
+
+[llm.providers.mock]
+base_url = "http://127.0.0.1:1/v1"
+api_key = "k"
+model = "mock-model"
+""",
+            encoding="utf-8",
+        )
+        store = UsageStore(self.stats_path, prices=PriceTable(default=Prices()))
+        store.set_alias("192.168.50.77", "客厅电脑")
+        usage = RequestUsage(ip="192.168.50.77", answered=True)
+        usage.cache_hits = 1
+        usage.prompt_tokens = 1000
+        usage.cache_hit_tokens = 800
+        usage.cache_miss_tokens = 200
+        usage.completion_tokens = 100
+        usage.total_tokens = 1100
+        usage.calls = [
+            TokenCall(at=datetime(2026, 12, 11, 10, 0, tzinfo=BEIJING), miss_tokens=200,
+                      output_tokens=100, hit_tokens=800)
+        ]
+        store.commit(usage)
+
+    def run_stats(self, full: bool) -> str:
+        import contextlib
+        import io
+        from types import SimpleNamespace
+
+        import main
+
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            code = main.cmd_stats(
+                SimpleNamespace(config=str(self.config), json=False, reset=False, full=full)
+            )
+        self.assertEqual(code, 0)
+        return buf.getvalue()
+
+    def test_default_is_compact(self):
+        output = self.run_stats(False)
+        for column in ("IP", "别名", "请求", "题库命中率", "API缓存率", "花费(元)"):
+            self.assertIn(column, output)
+        self.assertIn("客厅电脑", output)
+        header = output.splitlines()[0]
+        self.assertNotIn("模型调用", header)
+        self.assertNotIn("合计Token", header)
+        self.assertIn("--full", output, "应提示可以看完整数据")
+
+    def test_full_shows_details(self):
+        output = self.run_stats(True)
+        for column in ("命中缓存", "模型调用", "输入(命中)", "输入(未命中)", "输出", "合计Token"):
+            self.assertIn(column, output)
+        self.assertNotIn("--full 可查看", output)
+        self.assertIn("1,100", output)
+
+    def test_reset_keeps_aliases(self):
+        import contextlib
+        import io
+        from types import SimpleNamespace
+
+        import main
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            main.cmd_stats(SimpleNamespace(config=str(self.config), json=False, reset=True, full=False))
+        self.assertEqual(UsageStore(self.stats_path).aliases(), {"192.168.50.77": "客厅电脑"})
+
+
 class UsageCostTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
