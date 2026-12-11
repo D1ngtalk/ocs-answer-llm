@@ -153,6 +153,7 @@ class UsageStore:
         self.prices = prices
         self._lock = threading.Lock()
         self._ips: dict[str, dict[str, Any]] = {}
+        self._aliases: dict[str, str] = {}
         self._load()
 
     # -- 读写 ---------------------------------------------------------------
@@ -165,6 +166,11 @@ class UsageStore:
         except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
             log.warning("统计文件读取失败（将重新累计）：%s", exc)
             return
+        aliases = data.get("aliases")
+        if isinstance(aliases, dict):
+            self._aliases = {
+                str(k): str(v).strip() for k, v in aliases.items() if str(v).strip()
+            }
         ips = data.get("ips")
         if not isinstance(ips, dict):
             return
@@ -252,6 +258,7 @@ class UsageStore:
             "version": STATS_VERSION,
             "updated": _now(),
             "pricing": self._pricing_info(),
+            "aliases": self._aliases,
             "ips": self._ips,
         }
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -305,7 +312,11 @@ class UsageStore:
 
     def snapshot(self) -> dict[str, Any]:
         with self._lock:
-            ips = {ip: {**record, **self._rates(record)} for ip, record in self._ips.items()}
+            ips = {
+                ip: {**record, **self._rates(record), "alias": self._aliases.get(ip, "")}
+                for ip, record in self._ips.items()
+            }
+            aliases = dict(self._aliases)
         totals = {
             key: sum(_as_int(record.get(key)) for record in ips.values())
             for key in (
@@ -326,6 +337,7 @@ class UsageStore:
             "enabled": True,
             "path": str(self.path),
             "pricing": self._pricing_info(),
+            "aliases": aliases,
             "totals": totals,
             "ips": dict(
                 sorted(
@@ -336,9 +348,42 @@ class UsageStore:
             ),
         }
 
-    def reset(self) -> None:
+    # -- 别名 ---------------------------------------------------------------
+
+    def aliases(self) -> dict[str, str]:
+        with self._lock:
+            return dict(self._aliases)
+
+    def set_alias(self, ip: str, name: str) -> str:
+        """给 IP 起别名；返回空字符串表示成功，否则是错误原因。"""
+        ip = (ip or "").strip()
+        name = (name or "").strip()
+        if not ip:
+            return "IP 不能为空"
+        if not name:
+            return "别名不能为空"
+        if len(name) > 32:
+            return "别名太长（最多 32 个字符）"
+        with self._lock:
+            self._aliases[ip] = name
+            self._save_locked()
+        return ""
+
+    def remove_alias(self, ip: str) -> bool:
+        ip = (ip or "").strip()
+        with self._lock:
+            if ip not in self._aliases:
+                return False
+            self._aliases.pop(ip)
+            self._save_locked()
+            return True
+
+    def reset(self, *, keep_aliases: bool = True) -> None:
+        """清空计数。别名属于身份信息，默认保留。"""
         with self._lock:
             self._ips = {}
+            if not keep_aliases:
+                self._aliases = {}
             self._save_locked()
 
 

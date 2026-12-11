@@ -274,6 +274,22 @@ def _pad(text: str, width: int, right: bool = False) -> str:
     return space + str(text) if right else str(text) + space
 
 
+def _clip(text: str, width: int) -> str:
+    """按终端显示宽度截断，超出部分用省略号。"""
+    text = str(text or "")
+    if not text:
+        return ""
+    shown = 0
+    out: list[str] = []
+    for ch in text:
+        step = 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
+        if shown + step > width - 1:
+            return "".join(out) + "…"
+        shown += step
+        out.append(ch)
+    return text
+
+
 def cmd_stats(args) -> int:
     """按来源 IP 查看调用量、缓存命中与 token 消耗。"""
     cfg = Config.load(args.config)
@@ -298,6 +314,7 @@ def cmd_stats(args) -> int:
 
     columns = (
         ("IP", 16, False),
+        ("别名", 14, False),
         ("请求", 6, True),
         ("命中缓存", 10, True),
         ("模型调用", 10, True),
@@ -332,10 +349,11 @@ def cmd_stats(args) -> int:
         ]
 
     for ip, record in ips.items():
-        print(row([ip, *values_of(record)]) + f"  {record.get('last_seen', '')}")
+        alias = _clip(record.get("alias", ""), columns[1][1])
+        print(row([ip, alias, *values_of(record)]) + f"  {record.get('last_seen', '')}")
     totals = snapshot["totals"]
     print("-" * (len(header) + 8))
-    print(row(["合计", *values_of(totals)]))
+    print(row(["合计", "", *values_of(totals)]))
 
     pricing = snapshot.get("pricing") or {}
     if not pricing.get("enabled"):
@@ -346,6 +364,46 @@ def cmd_stats(args) -> int:
             "只补回了总输入 token。"
         )
     print(f"\n统计文件：{store.path}")
+    return 0
+
+
+def cmd_alias(args) -> int:
+    """为来源 IP 设置/查看/删除别名（存在 ip_usage.json 里）。"""
+    cfg = Config.load(args.config)
+    store = usage_from_config(cfg)
+    if store is None:
+        print("[别名] 未开启统计：需要在 [server] 里设置 ip_stats_file")
+        return 0
+
+    ip = (args.ip or "").strip()
+    name = (args.name or "").strip()
+    aliases = store.aliases()
+
+    if not ip:
+        if not aliases:
+            print("[别名] 还没有别名。用法：python main.py alias 192.168.1.5 客厅电脑")
+            return 0
+        width = max(len(item) for item in aliases)
+        for key in sorted(aliases):
+            print(f"{key:<{width}}  {aliases[key]}")
+        return 0
+
+    if args.remove:
+        print(f"[别名] 已删除 {ip} 的别名" if store.remove_alias(ip) else f"[别名] {ip} 没有别名")
+        return 0
+
+    if not name:
+        if ip in aliases:
+            print(f"{ip}  {aliases[ip]}")
+        else:
+            print(f"[别名] {ip} 还没有别名")
+        return 0
+
+    error = store.set_alias(ip, name)
+    if error:
+        print(f"[别名] {error}")
+        return 1
+    print(f"[别名] {ip}  {name}")
     return 0
 
 
@@ -381,6 +439,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     check = sub.add_parser("check", help="自检配置与连通性")
     check.set_defaults(func=cmd_check)
+
+    alias = sub.add_parser("alias", help="给来源 IP 起别名（写入统计文件）")
+    alias.add_argument("ip", nargs="?", default="", help="IP 地址；省略则列出全部别名")
+    alias.add_argument("name", nargs="?", default="", help="别名，如「客厅电脑」")
+    alias.add_argument("--remove", action="store_true", help="删除该 IP 的别名")
+    alias.set_defaults(func=cmd_alias)
 
     stats = sub.add_parser("stats", help="按来源 IP 查看调用量与 token 消耗")
     stats.add_argument("--json", action="store_true", help="以 JSON 输出")

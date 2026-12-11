@@ -91,6 +91,58 @@ class UsageStoreTest(unittest.TestCase):
         self.assertEqual(recovered.snapshot()["ips"], {})
 
 
+class AliasTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path = Path(self.tmp.name) / "ip_usage.json"
+
+    def test_set_persist_and_remove(self):
+        store = UsageStore(self.path)
+        self.assertEqual(store.set_alias("192.168.50.77", "客厅电脑"), "")
+        self.assertEqual(store.aliases(), {"192.168.50.77": "客厅电脑"})
+
+        reloaded = UsageStore(self.path)
+        self.assertEqual(reloaded.aliases()["192.168.50.77"], "客厅电脑")
+        self.assertEqual(
+            json.loads(self.path.read_text(encoding="utf-8"))["aliases"]["192.168.50.77"],
+            "客厅电脑",
+            "别名要写在 ip_usage.json 里",
+        )
+
+        self.assertTrue(reloaded.remove_alias("192.168.50.77"))
+        self.assertFalse(reloaded.remove_alias("192.168.50.77"))
+        self.assertEqual(UsageStore(self.path).aliases(), {})
+
+    def test_alias_in_snapshot(self):
+        store = UsageStore(self.path)
+        store.set_alias("10.0.0.9", "书房")
+        store.commit(RequestUsage(ip="10.0.0.9", answered=True))
+        snapshot = store.snapshot()
+        self.assertEqual(snapshot["ips"]["10.0.0.9"]["alias"], "书房")
+        self.assertEqual(snapshot["aliases"], {"10.0.0.9": "书房"})
+        store.commit(RequestUsage(ip="10.0.0.10", answered=True))
+        self.assertEqual(store.snapshot()["ips"]["10.0.0.10"]["alias"], "")
+
+    def test_reset_keeps_aliases_by_default(self):
+        store = UsageStore(self.path)
+        store.set_alias("1.2.3.4", "旧手机")
+        store.commit(RequestUsage(ip="1.2.3.4", answered=True))
+        store.reset()
+        self.assertEqual(store.snapshot()["ips"], {})
+        self.assertEqual(store.aliases(), {"1.2.3.4": "旧手机"})
+        store.reset(keep_aliases=False)
+        self.assertEqual(store.aliases(), {})
+
+    def test_validation(self):
+        store = UsageStore(self.path)
+        self.assertTrue(store.set_alias("", "x"))
+        self.assertTrue(store.set_alias("1.2.3.4", "   "))
+        self.assertTrue(store.set_alias("1.2.3.4", "x" * 33))
+        self.assertEqual(store.set_alias("1.2.3.4", " 正常 "), "")
+        self.assertEqual(store.aliases()["1.2.3.4"], "正常")
+
+
 class UsageCostTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

@@ -329,6 +329,7 @@ return (env) => {
 {
   "version": 2,
   "pricing": { "enabled": true, "currency": "CNY", "off_peak_ratio": 0.5 },
+  "aliases": { "192.168.50.209": "客厅电脑" },
   "ips": {
     "192.168.50.209": {
       "requests": 128, "answered": 128,
@@ -350,6 +351,7 @@ return (env) => {
 - **按每次调用发生的时刻计价**，跨高峰/空闲边界的请求也能算准；
 - 每次请求结束立即落盘（原子替换），进程被杀不会丢已完成的统计；
 - 查看：`python main.py stats`（表格）、`GET /api/usage`（JSON）；
+- IP 可起别名（存在 `ip_usage.json` 的 `aliases` 里，`stats` 表格单独一列显示），换设备后 IP 变了记得改；`stats --reset` 只清计数，别名保留；
 - 想关掉统计：把 `server.ip_stats_file` 留空。
 
 ### 价格表
@@ -397,8 +399,11 @@ python main.py ask "看图作答" -i ./题目.png --no-cache
 python main.py bank -q 网络 -n 10    # 查题库
 python main.py bank --purge-stale    # 预览旧版无效条目（加 --yes 才删除，会先备份 .bak）
 python main.py bank --forget 关键词   # 删掉匹配的缓存，让它重新作答（同样要 --yes）
-python main.py stats                 # 按来源 IP 看调用量与 token 消耗
-python main.py stats --reset         # 清空统计
+python main.py stats                 # 按来源 IP 看调用量、token 与花费
+python main.py stats --reset         # 清空统计（别名会保留）
+python main.py alias 192.168.1.5 客厅电脑   # 给 IP 起别名
+python main.py alias                 # 列出全部别名
+python main.py alias 192.168.1.5 --remove   # 删除别名
 ```
 
 > 非交互环境（如计划任务、CI）没有 `config.toml` 时不会卡住等输入，而是直接报错并给出两种补齐方式。手动写配置时，把 `config.example.toml` 复制成 `config.toml` 即可。
