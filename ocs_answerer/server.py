@@ -7,6 +7,7 @@ import json
 import logging
 import re
 import socketserver
+import sys
 import threading
 import time
 import urllib.parse
@@ -16,6 +17,7 @@ from typing import Any
 from . import __version__
 from .bank import Bank
 from .config import Config, ConfigError
+from .dashboard import run_dashboard
 from .log import reset_client_ip, set_client_ip
 from .solver import Solver, SearchRequest
 from .usage import UsageStore, begin_request, end_request, from_config as usage_from_config
@@ -446,24 +448,61 @@ def create_server(
     return OcsHTTPServer((host, port), handler_cls)
 
 
-def serve_forever(cfg: Config, bank: Bank, solver: Solver) -> None:
+def serve_forever(
+    cfg: Config,
+    bank: Bank,
+    solver: Solver,
+    *,
+    dashboard: bool = True,
+    log_file: str = "",
+) -> None:
     host = str(cfg.get("server.host", "127.0.0.1"))
     port = int(cfg.get("server.port", 8000))
-    server = create_server(cfg, bank, solver, host, port)
+    usage_store = usage_from_config(cfg)
+    server = create_server(cfg, bank, solver, host, port, usage_store=usage_store)
     url = cfg.public_url
+
+    # 启动信息只进日志文件，终端留给面板
     log.info("=" * 56)
     log.info("OCS 本地题库已启动：%s", url)
     log.info("题库条目：%s 条", bank.stats()["entries"])
     log.info("状态页：%s/", url)
     log.info("OCS 题库配置：%s/api/ocs-config", url)
-    log.info("按 Ctrl+C 退出")
+    log.info("日志文件：%s", log_file or "-")
     log.info("=" * 56)
-    stop = threading.Event()
+
+    if dashboard and sys.stdout.isatty():
+        worker = threading.Thread(
+            target=server.serve_forever, kwargs={"poll_interval": 0.3}, daemon=True
+        )
+        worker.start()
+        try:
+            run_dashboard(
+                usage_store,
+                urls={
+                    "状态页": f"{url}/",
+                    "题库配置": f"{url}/api/ocs-config",
+                },
+                log_file=log_file,
+            )
+        except KeyboardInterrupt:
+            log.info("正在关闭服务…")
+        finally:
+            server.shutdown()
+            server.server_close()
+            worker.join(timeout=3)
+        return
+
+    # 非交互环境（重定向、计划任务）或 --no-dashboard：只打印最必要的几行
+    print(f"OCS 本地 AI 题库已启动：{url}/")
+    print(f"题库配置：{url}/api/ocs-config")
+    if log_file:
+        print(f"日志：{log_file}")
+    sys.stdout.flush()
     try:
         server.serve_forever(poll_interval=0.3)
     except KeyboardInterrupt:
         log.info("正在关闭服务…")
     finally:
-        stop.set()
         server.shutdown()
         server.server_close()

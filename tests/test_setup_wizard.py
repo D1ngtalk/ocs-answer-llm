@@ -291,7 +291,7 @@ class MainIntegrationTest(unittest.TestCase):
         ), mock.patch(
             "ocs_answerer.setup_wizard._default_verify", lambda path, echo: True
         ), mock.patch(
-            "main.serve_forever", lambda cfg, bank, solver: started.append(cfg.get("llm.provider"))
+            "main.serve_forever", lambda cfg, bank, solver, **kw: started.append(cfg.get("llm.provider"))
         ):
             code = entry.main(["-c", str(config_path)])
 
@@ -323,7 +323,7 @@ class MainIntegrationTest(unittest.TestCase):
         ), mock.patch(
             "ocs_answerer.setup_wizard._default_verify", lambda path, echo: True
         ), mock.patch(
-            "main.serve_forever", lambda cfg, bank, solver: started.append(cfg.provider().api_key)
+            "main.serve_forever", lambda cfg, bank, solver, **kw: started.append(cfg.provider().api_key)
         ):
             code = entry.main(["-c", str(config_path)])
 

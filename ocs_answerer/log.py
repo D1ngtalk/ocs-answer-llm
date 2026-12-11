@@ -6,6 +6,7 @@ from __future__ import annotations
 import contextvars
 import logging
 import sys
+from datetime import datetime
 from pathlib import Path
 
 _CONFIGURED = False
@@ -36,7 +37,27 @@ class ClientIpFormatter(logging.Formatter):
         return super().format(record)
 
 
-def setup_logging(level: str = "INFO", log_file: str | None = None) -> None:
+def timestamped_log_path(path: str | Path, when: datetime | None = None) -> Path:
+    """把 ocs.log 变成 ocs-20261211-211239.log：每次启动写一个新文件。
+
+    同一秒内启动两次时追加 -2、-3，避免两次运行写进同一个文件。
+    """
+    p = Path(path)
+    stamp = (when or datetime.now()).strftime("%Y%m%d-%H%M%S")
+    candidate = p.with_name(f"{p.stem}-{stamp}{p.suffix}")
+    index = 2
+    while candidate.exists():
+        candidate = p.with_name(f"{p.stem}-{stamp}-{index}{p.suffix}")
+        index += 1
+    return candidate
+
+
+def setup_logging(
+    level: str = "INFO",
+    log_file: str | None = None,
+    *,
+    console: bool = True,
+) -> None:
     global _CONFIGURED
     if _CONFIGURED:
         return
@@ -48,10 +69,12 @@ def setup_logging(level: str = "INFO", log_file: str | None = None) -> None:
 
     formatter = ClientIpFormatter("%(asctime)s %(levelname)-5s %(client_ip)s%(message)s", "%H:%M:%S")
 
-    console = logging.StreamHandler(stream=sys.stdout)
-    console.setFormatter(formatter)
-    logger.addHandler(console)
+    console_handler = logging.StreamHandler(stream=sys.stdout)
+    console_handler.setFormatter(formatter)
+    if console:
+        logger.addHandler(console_handler)
 
+    has_handler = console
     if log_file:
         try:
             path = Path(log_file)
@@ -61,8 +84,15 @@ def setup_logging(level: str = "INFO", log_file: str | None = None) -> None:
                 ClientIpFormatter("%(asctime)s %(levelname)-5s %(client_ip)s%(name)s %(message)s")
             )
             logger.addHandler(handler)
+            has_handler = True
         except OSError as exc:  # 日志文件写不了不影响主流程
+            if not has_handler:
+                logger.addHandler(console_handler)
+                has_handler = True
             logger.warning("无法写入日志文件 %s：%s", log_file, exc)
+
+    if not has_handler:  # 既没有文件也没有控制台时，至少别把日志丢了
+        logger.addHandler(console_handler)
 
     # 第三方库降噪
     logging.getLogger("urllib3").setLevel(logging.WARNING)

@@ -25,7 +25,7 @@ host = "127.0.0.1"          # 只监听本机，局域网内其它设备访问�
 port = 8000
 public_url = ""             # 只影响命令行 `python main.py config` 的输出；网页里会自动用你访问的地址
 log_level = "INFO"          # 日志行会带请求来源 IP；DEBUG 还会打印请求耗时与路径
-log_file = "data/logs/ocs.log"
+log_file = "data/logs/ocs.log"      # 实际写入 ocs-YYYYmmdd-HHMMSS.log，每次启动一个新文件
 # 按来源 IP 统计调用量与 token 消耗（JSON，可留空关闭）
 ip_stats_file = "data/stats/ip_usage.json"
 
