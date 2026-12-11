@@ -155,6 +155,39 @@ class UsageCostTest(unittest.TestCase):
         self.assertAlmostEqual(record["cost"], 2.0 + 4.0)
         self.assertAlmostEqual(store.snapshot()["totals"]["cost"], 6.0)
 
+    def test_hit_rates(self):
+        store = UsageStore(self.path)
+        for _ in range(4):
+            store.commit(RequestUsage(ip="10.0.0.9", answered=True))
+        # 两次由题库作答、两次调模型；模型的 prompt 里 800/1000 命中上下文缓存
+        hit = RequestUsage(ip="10.0.0.9", answered=True)
+        hit.cache_hits = 1
+        store.commit(hit)
+        again = RequestUsage(ip="10.0.0.9", answered=True)
+        again.cache_hits = 1
+        store.commit(again)
+        model = RequestUsage(ip="10.0.0.9", answered=True)
+        model.prompt_tokens = 1000
+        model.cache_hit_tokens = 800
+        model.cache_miss_tokens = 200
+        store.commit(model)
+
+        record = store.snapshot()["ips"]["10.0.0.9"]
+        self.assertEqual(record["requests"], 7)
+        self.assertAlmostEqual(record["bank_hit_rate"], round(2 / 7, 4))
+        self.assertAlmostEqual(record["api_cache_hit_rate"], 0.8)
+
+    def test_hit_rates_are_capped(self):
+        store = UsageStore(self.path)
+        usage = RequestUsage(ip="10.0.0.10", answered=True)
+        usage.cache_hits = 5  # 异常数据也不能超过 100%
+        usage.prompt_tokens = 100
+        usage.cache_hit_tokens = 300
+        store.commit(usage)
+        record = store.snapshot()["ips"]["10.0.0.10"]
+        self.assertEqual(record["bank_hit_rate"], 1.0)
+        self.assertEqual(record["api_cache_hit_rate"], 1.0)
+
     def test_legacy_stats_are_backfilled(self):
         """1.9 之前的统计没有缓存拆分和花费，加载时补回输入 token 并标记 legacy。"""
         self.path.write_text(

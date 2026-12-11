@@ -1046,6 +1046,9 @@ class EndToEndTest(unittest.TestCase):
                 (0.0004408, 0.0002204),
                 f"花费应按峰谷价计算，实际 {record['cost']}",
             )
+            self.assertAlmostEqual(record["bank_hit_rate"], 0.5, msg="2 次请求命中 1 次题库")
+            self.assertAlmostEqual(record["api_cache_hit_rate"], round(20 / 120, 4))
+            self.assertAlmostEqual(snapshot["totals"]["bank_hit_rate"], 0.5)
 
             on_disk = json.loads(store_path.read_text(encoding="utf-8"))
             self.assertEqual(on_disk["ips"]["127.0.0.1"]["requests"], 2)

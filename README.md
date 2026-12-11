@@ -336,12 +336,15 @@ return (env) => {
       "prompt_tokens": 120000, "cache_hit_tokens": 90000, "cache_miss_tokens": 30000,
       "completion_tokens": 8000, "total_tokens": 128000,
       "cost": 0.1732,
+      "bank_hit_rate": 0.75, "api_cache_hit_rate": 0.75,
       "first_seen": "2026-12-10 09:12:01", "last_seen": "2026-12-11 19:02:33"
     }
   }
 }
 ```
 
+- **题库命中率** = 题库作答次数 / 请求数，越高说明模型调用越少、越省钱；
+- **API 缓存率** = `prompt_cache_hit_tokens` / `prompt_tokens`，反映 DeepSeek 服务端上下文缓存的效果（命中价只有未命中的 1/50）；
 - 统计的是**真实调用**：模型重试几次就记几次；token 取接口返回的 `usage`，与账单口径一致；
 - 缓存命中 token 与未命中分开记（`prompt_cache_hit_tokens` / `prompt_cache_miss_tokens`），因为两者单价差 50 倍；
 - **按每次调用发生的时刻计价**，跨高峰/空闲边界的请求也能算准；

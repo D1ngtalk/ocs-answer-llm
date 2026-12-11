@@ -305,6 +305,8 @@ def cmd_stats(args) -> int:
         ("输入(未命中)", 14, True),
         ("输出", 10, True),
         ("花费(元)", 11, True),
+        ("题库命中率", 12, True),
+        ("API缓存率", 11, True),
     )
     header = "".join(_pad(name, width, right) for name, width, right in columns) + "  最后调用"
     print(header)
@@ -325,6 +327,8 @@ def cmd_stats(args) -> int:
             f"{record.get('cache_miss_tokens', 0):,}",
             f"{record.get('completion_tokens', 0):,}",
             cost_text,
+            f"{float(record.get('bank_hit_rate') or 0) * 100:.1f}%",
+            f"{float(record.get('api_cache_hit_rate') or 0) * 100:.1f}%",
         ]
 
     for ip, record in ips.items():

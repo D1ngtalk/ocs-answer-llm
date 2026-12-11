@@ -285,9 +285,27 @@ class UsageStore:
 
     # -- 查询 ---------------------------------------------------------------
 
+    @staticmethod
+    def _rates(record: dict[str, Any]) -> dict[str, float]:
+        """两个命中率：题库缓存命中率、LLM 上下文缓存命中率。"""
+        requests = _as_int(record.get("requests"))
+        prompt = _as_int(record.get("prompt_tokens"))
+        hit_tokens = _as_int(record.get("cache_hit_tokens"))
+        miss_tokens = _as_int(record.get("cache_miss_tokens"))
+        if not prompt:
+            prompt = hit_tokens + miss_tokens
+        return {
+            # 这部分请求根本没调用模型，直接由本地题库作答
+            "bank_hit_rate": round(min(_as_int(record.get("cache_hits")) / requests, 1.0), 4)
+            if requests
+            else 0.0,
+            # 调用模型时，prompt token 里命中服务端上下文缓存的比例
+            "api_cache_hit_rate": round(min(hit_tokens / prompt, 1.0), 4) if prompt else 0.0,
+        }
+
     def snapshot(self) -> dict[str, Any]:
         with self._lock:
-            ips = {ip: dict(record) for ip, record in self._ips.items()}
+            ips = {ip: {**record, **self._rates(record)} for ip, record in self._ips.items()}
         totals = {
             key: sum(_as_int(record.get(key)) for record in ips.values())
             for key in (
@@ -303,6 +321,7 @@ class UsageStore:
             )
         }
         totals["cost"] = round(sum(_as_float(record.get("cost")) for record in ips.values()), 8)
+        totals.update(self._rates(totals))
         return {
             "enabled": True,
             "path": str(self.path),
