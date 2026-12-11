@@ -137,7 +137,10 @@ python main.py config
 | 配置项 | 说明 | 默认 |
 | --- | --- | --- |
 | `server.port` | 本地监听端口 | `8000` |
-| `server.ip_stats_file` | 按 IP 统计调用量与 token 的文件（留空不统计） | `data/stats/ip_usage.json` |
+| `server.ip_stats_file` | 按 IP 统计调用量、token 与花费的文件（留空不统计） | `data/stats/ip_usage.json` |
+| `pricing.enabled` | 是否按价格表折算花费 | `true` |
+| `pricing.input_cache_hit` / `input_cache_miss` / `output` | 元 / 百万 token，高峰价 | `0.04` / `2` / `8` |
+| `pricing.models` | 单个模型的价格覆盖（换服务商时用） | 空 |
 | `llm.provider` | 使用哪家模型 | `deepseek` |
 | `llm.timeout` | 单次模型调用超时（秒） | `40` |
 | `llm.thinking` | 思考模式：`auto`（只在 DeepSeek 上发）/ `on` / `off` | `auto` |
@@ -318,31 +321,62 @@ return (env) => {
 
 ---
 
-## 按 IP 统计用量
+## 按 IP 统计用量与花费
 
-每台设备（按请求来源 IP）的调用量、缓存命中、模型调用次数和 token 消耗会累加写入 `data/stats/ip_usage.json`：
+每台设备（按请求来源 IP）的调用量、缓存命中、token 明细和花费会累加写入 `data/stats/ip_usage.json`：
 
 ```json
 {
-  "updated": "2026-12-11 19:06:03",
+  "version": 2,
+  "pricing": { "enabled": true, "currency": "CNY", "off_peak_ratio": 0.5 },
   "ips": {
     "192.168.50.209": {
       "requests": 128, "answered": 128,
       "cache_hits": 96, "model_calls": 32,
-      "prompt_tokens": 45120, "completion_tokens": 8340, "total_tokens": 53460,
+      "prompt_tokens": 120000, "cache_hit_tokens": 90000, "cache_miss_tokens": 30000,
+      "completion_tokens": 8000, "total_tokens": 128000,
+      "cost": 0.1732,
       "first_seen": "2026-12-10 09:12:01", "last_seen": "2026-12-11 19:02:33"
     }
   }
 }
 ```
 
-- 统计的是**真实调用**：模型重试了几次就记几次，token 取接口返回的 `usage`，和账单口径一致；
-- 缓存命中不消耗 token，但会单独计数，方便判断题库是否起了作用；
-- 每次请求结束立即落盘（原子替换），进程被杀也不会丢已完成的统计；
-- 命令行看表格：`python main.py stats`；接口：`GET /api/usage`；
-- 想关掉就把 `server.ip_stats_file` 留空。
+- 统计的是**真实调用**：模型重试几次就记几次；token 取接口返回的 `usage`，与账单口径一致；
+- 缓存命中 token 与未命中分开记（`prompt_cache_hit_tokens` / `prompt_cache_miss_tokens`），因为两者单价差 50 倍；
+- **按每次调用发生的时刻计价**，跨高峰/空闲边界的请求也能算准；
+- 每次请求结束立即落盘（原子替换），进程被杀不会丢已完成的统计；
+- 查看：`python main.py stats`（表格）、`GET /api/usage`（JSON）；
+- 想关掉统计：把 `server.ip_stats_file` 留空。
 
-> 统计文件在 `.gitignore` 里，不会进版本库。
+### 价格表
+
+价格在 `config.toml` 的 `[pricing]` 里维护，单位是**元 / 百万 token**，填**高峰时段价**：
+
+```toml
+[pricing]
+enabled = true
+off_peak_ratio = 0.5        # 空闲时段按高峰价的比例；平价计费填 1.0
+peak_windows = "09:00-12:00,14:00-18:00"   # 北京时间；留空表示无峰谷差异
+holidays = ""               # 法定节假日 YYYY-MM-DD，逗号分隔；留空只按周末
+
+input_cache_hit = 0.04      # 输入（缓存命中）
+input_cache_miss = 2.0      # 输入（缓存未命中）
+output = 8.0                # 输出
+```
+
+默认即 DeepSeek 官方价，空闲时段（周一至周五 9-12、14-18 之外，以及周末/节假日全天）自动按一半计算。换用别的服务商时，给它的模型加一段覆盖即可：
+
+```toml
+[pricing.models."qwen-plus"]
+input_cache_hit = 0
+input_cache_miss = 0.8
+output = 2.0
+```
+
+模型名要和 `[llm.providers.*]` 里的 `model` 一致；没配的模型按默认价计算。DeepSeek 的单价没有查询接口，官方调价后改这里即可，不用改代码。
+
+> 统计和价格配置都在本地，`data/stats/` 已在 `.gitignore` 中。
 
 ## 命令行
 

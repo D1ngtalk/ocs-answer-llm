@@ -29,6 +29,8 @@ from ocs_answerer.bank import Bank  # noqa: E402
 from ocs_answerer.config import Config, ConfigError
 from ocs_answerer.llm import LLMClient
 from ocs_answerer.log import setup_logging
+from ocs_answerer.pricing import describe as describe_pricing
+from ocs_answerer.pricing import from_config as pricing_from_config
 from ocs_answerer.server import build_ocs_config, serve_forever
 from ocs_answerer.setup_wizard import run_wizard
 from ocs_answerer.solver import SearchRequest, Solver
@@ -179,6 +181,12 @@ def cmd_check(args) -> int:
 
     print(f"[搜索] {'[OK] 已开启：' + '、'.join(solver.search.providers) if solver.search.available() else '[--] 未开启'}")
 
+    prices = pricing_from_config(cfg)
+    if prices is None:
+        print("[计价] [--] 未启用（[pricing] enabled = false）")
+    else:
+        print(f"[计价] [OK] {describe_pricing(prices)}")
+
     try:
         reply = solver.llm.ping(timeout=30)
         print(f"[模型] [OK] 连通，回复：{reply[:30]}")
@@ -293,9 +301,10 @@ def cmd_stats(args) -> int:
         ("请求", 6, True),
         ("命中缓存", 10, True),
         ("模型调用", 10, True),
-        ("输入Token", 14, True),
-        ("输出Token", 14, True),
-        ("合计Token", 14, True),
+        ("输入(命中)", 12, True),
+        ("输入(未命中)", 14, True),
+        ("输出", 10, True),
+        ("花费(元)", 11, True),
     )
     header = "".join(_pad(name, width, right) for name, width, right in columns) + "  最后调用"
     print(header)
@@ -304,36 +313,26 @@ def cmd_stats(args) -> int:
     def row(values: list[str]) -> str:
         return "".join(_pad(value, width, right) for value, (_, width, right) in zip(values, columns))
 
+    def values_of(record: dict) -> list[str]:
+        return [
+            f"{record.get('requests', 0)}",
+            f"{record.get('cache_hits', 0)}",
+            f"{record.get('model_calls', 0)}",
+            f"{record.get('cache_hit_tokens', 0):,}",
+            f"{record.get('cache_miss_tokens', 0):,}",
+            f"{record.get('completion_tokens', 0):,}",
+            f"{float(record.get('cost') or 0):.4f}",
+        ]
+
     for ip, record in ips.items():
-        print(
-            row(
-                [
-                    ip,
-                    str(record.get("requests", 0)),
-                    str(record.get("cache_hits", 0)),
-                    str(record.get("model_calls", 0)),
-                    f"{record.get('prompt_tokens', 0):,}",
-                    f"{record.get('completion_tokens', 0):,}",
-                    f"{record.get('total_tokens', 0):,}",
-                ]
-            )
-            + f"  {record.get('last_seen', '')}"
-        )
+        print(row([ip, *values_of(record)]) + f"  {record.get('last_seen', '')}")
     totals = snapshot["totals"]
     print("-" * (len(header) + 8))
-    print(
-        row(
-            [
-                "合计",
-                str(totals.get("requests", 0)),
-                str(totals.get("cache_hits", 0)),
-                str(totals.get("model_calls", 0)),
-                f"{totals.get('prompt_tokens', 0):,}",
-                f"{totals.get('completion_tokens', 0):,}",
-                f"{totals.get('total_tokens', 0):,}",
-            ]
-        )
-    )
+    print(row(["合计", *values_of(totals)]))
+
+    pricing = snapshot.get("pricing") or {}
+    if not pricing.get("enabled"):
+        print("\n[提示] 未配置价格表（[pricing] enabled = false），花费列不计算。")
     print(f"\n统计文件：{store.path}")
     return 0
 

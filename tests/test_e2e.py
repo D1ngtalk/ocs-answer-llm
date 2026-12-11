@@ -132,7 +132,13 @@ class MockLLM(BaseHTTPRequestHandler):
                 "id": "mock",
                 "model": payload.get("model", "mock"),
                 "choices": [{"index": 0, "message": message, "finish_reason": "stop"}],
-                "usage": {"prompt_tokens": 120, "completion_tokens": 30, "total_tokens": 150},
+                "usage": {
+                    "prompt_tokens": 120,
+                    "completion_tokens": 30,
+                    "total_tokens": 150,
+                    "prompt_cache_hit_tokens": 20,
+                    "prompt_cache_miss_tokens": 100,
+                },
             },
             ensure_ascii=False,
         ).encode("utf-8")
@@ -985,9 +991,11 @@ class EndToEndTest(unittest.TestCase):
         """每个 IP 的调用量、缓存命中与 token 要写入统计文件，并能通过接口读取。"""
         from ocs_answerer.usage import UsageStore
 
+        from ocs_answerer.pricing import PriceTable, Prices
+
         with tempfile.TemporaryDirectory() as tmp:
             store_path = Path(tmp) / "ip_usage.json"
-            store = UsageStore(store_path)
+            store = UsageStore(store_path, prices=PriceTable(default=Prices()))
             server = create_server(
                 self.cfg, self.bank, self.solver, "127.0.0.1", 0, usage_store=store
             )
@@ -1029,6 +1037,14 @@ class EndToEndTest(unittest.TestCase):
             self.assertEqual(
                 record["total_tokens"],
                 record["prompt_tokens"] + record["completion_tokens"],
+            )
+            self.assertEqual(record["cache_hit_tokens"], 20)
+            self.assertEqual(record["cache_miss_tokens"], 100)
+            # 120 输入里 20 命中，30 输出；高峰 0.0004408 元，空闲减半
+            self.assertIn(
+                round(float(record["cost"]), 8),
+                (0.0004408, 0.0002204),
+                f"花费应按峰谷价计算，实际 {record['cost']}",
             )
 
             on_disk = json.loads(store_path.read_text(encoding="utf-8"))

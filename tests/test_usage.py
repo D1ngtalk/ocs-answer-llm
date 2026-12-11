@@ -7,12 +7,15 @@ import json
 import sys
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from ocs_answerer.pricing import BEIJING, PriceTable, Prices  # noqa: E402
 from ocs_answerer.usage import (  # noqa: E402
     RequestUsage,
+    TokenCall,
     UsageStore,
     begin_request,
     current,
@@ -86,6 +89,82 @@ class UsageStoreTest(unittest.TestCase):
         self.path.write_text("{ 坏掉的 JSON", encoding="utf-8")
         recovered = UsageStore(self.path)  # 不能抛异常
         self.assertEqual(recovered.snapshot()["ips"], {})
+
+
+class UsageCostTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path = Path(self.tmp.name) / "ip_usage.json"
+
+    def tearDown(self):
+        end_request()
+
+    def test_deepseek_cache_fields(self):
+        begin_request("10.0.0.1")
+        record_token_usage(
+            {
+                "prompt_tokens": 100,
+                "completion_tokens": 10,
+                "total_tokens": 110,
+                "prompt_cache_hit_tokens": 80,
+                "prompt_cache_miss_tokens": 20,
+            },
+            model="deepseek-flash",
+        )
+        usage = current()
+        self.assertEqual(usage.cache_hit_tokens, 80)
+        self.assertEqual(usage.cache_miss_tokens, 20)
+        self.assertEqual(len(usage.calls), 1)
+        self.assertEqual(usage.calls[0].model, "deepseek-flash")
+
+    def test_openai_style_cache_field(self):
+        begin_request("10.0.0.2")
+        record_token_usage(
+            {"prompt_tokens": 50, "completion_tokens": 5, "prompt_tokens_details": {"cached_tokens": 40}}
+        )
+        usage = current()
+        self.assertEqual(usage.cache_hit_tokens, 40)
+        self.assertEqual(usage.cache_miss_tokens, 10, "缺 miss 字段时按 prompt - hit 推算")
+
+    def test_no_cache_fields_means_all_miss(self):
+        begin_request("10.0.0.3")
+        record_token_usage({"prompt_tokens": 30, "completion_tokens": 3})
+        usage = current()
+        self.assertEqual(usage.cache_hit_tokens, 0)
+        self.assertEqual(usage.cache_miss_tokens, 30)
+
+    def test_store_cost_by_call_time(self):
+        store = UsageStore(self.path, prices=PriceTable(default=Prices()))
+        usage = RequestUsage(ip="10.0.0.4", answered=True)
+        usage.calls = [
+            # 周五 10:00（高峰）
+            TokenCall(at=datetime(2026, 12, 11, 10, 0, tzinfo=BEIJING), model="deepseek-flash",
+                      miss_tokens=1_000_000),
+            # 周五 22:00（空闲，半价）
+            TokenCall(at=datetime(2026, 12, 11, 22, 0, tzinfo=BEIJING), model="deepseek-flash",
+                      output_tokens=1_000_000),
+        ]
+        usage.cache_miss_tokens = 1_000_000
+        usage.completion_tokens = 1_000_000
+        usage.prompt_tokens = 1_000_000
+        usage.total_tokens = 2_000_000
+        store.commit(usage)
+
+        record = store.snapshot()["ips"]["10.0.0.4"]
+        self.assertAlmostEqual(record["cost"], 2.0 + 4.0)
+        self.assertAlmostEqual(store.snapshot()["totals"]["cost"], 6.0)
+
+    def test_store_without_prices_has_zero_cost(self):
+        store = UsageStore(self.path)
+        usage = RequestUsage(ip="10.0.0.5", answered=True)
+        usage.calls = [
+            TokenCall(at=datetime(2026, 12, 11, 10, 0, tzinfo=BEIJING), miss_tokens=1_000_000)
+        ]
+        store.commit(usage)
+        record = store.snapshot()["ips"]["10.0.0.5"]
+        self.assertEqual(record["cost"], 0)
+        self.assertEqual(store.snapshot()["pricing"], {"enabled": False})
 
 
 class UsageContextTest(unittest.TestCase):

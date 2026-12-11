@@ -314,7 +314,7 @@ class LLMClient:
             try:
                 record_model_call()
                 data = _post_json(self.endpoint, payload, headers, call_timeout)
-                record_token_usage(data.get("usage"))
+                record_token_usage(data.get("usage"), model=self.provider.model)
                 content, reasoning, finish_reason = self._content_parts(data)
                 if finish_reason == "length":
                     usage = data.get("usage") or {}

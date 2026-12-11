@@ -73,6 +73,18 @@ DEFAULTS: dict[str, Any] = {
         # 每个来源 IP 的调用量与 token 消耗，留空则不统计
         "ip_stats_file": "data/stats/ip_usage.json",
     },
+    "pricing": {
+        "enabled": True,
+        # 单价：元 / 百万 token，均为高峰时段价
+        "input_cache_hit": 0.04,
+        "input_cache_miss": 2.0,
+        "output": 8.0,
+        # 空闲时段按高峰价的比例（1.0 = 平价计费）
+        "off_peak_ratio": 0.5,
+        "peak_windows": "09:00-12:00,14:00-18:00",
+        "holidays": "",
+        "models": {},
+    },
     "llm": {
         "provider": "deepseek",
         "timeout": 40,
