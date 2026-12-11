@@ -15,6 +15,7 @@ from typing import Any
 from .bank import Bank, BankEntry, make_key
 from .config import Config
 from .llm import LLMClient, LLMError
+from .usage import record_cache_hit
 from .normalize import (
     TYPE_NAMES,
     format_options_for_prompt,
@@ -262,6 +263,7 @@ class Solver:
             )
         if entry is not None and entry.answer_text:
             self._bump("cache_hits")
+            record_cache_hit()
             if url_hash:
                 self._heal_image_url(entry, url_hash)
             # 纯图片题没有文字题干，打印展示名，否则日志里只剩一个冒号
@@ -298,6 +300,7 @@ class Solver:
                 )
             if entry is not None and entry.answer_text:
                 self._bump("cache_hits")
+                record_cache_hit()
                 if url_hash:
                     self._heal_image_url(entry, url_hash)
                 log.info("题库命中（并发合并，%.2f）：%s", score, display[:40])

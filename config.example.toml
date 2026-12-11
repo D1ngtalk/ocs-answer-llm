@@ -26,6 +26,8 @@ port = 8000
 public_url = ""             # 只影响命令行 `python main.py config` 的输出；网页里会自动用你访问的地址
 log_level = "INFO"          # 日志行会带请求来源 IP；DEBUG 还会打印请求耗时与路径
 log_file = "data/logs/ocs.log"
+# 按来源 IP 统计调用量与 token 消耗（JSON，可留空关闭）
+ip_stats_file = "data/stats/ip_usage.json"
 
 # -----------------------------------------------------------------------------
 # 大模型（所有兼容 OpenAI 接口的服务都能用）

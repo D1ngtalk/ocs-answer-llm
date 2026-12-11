@@ -18,6 +18,8 @@ import urllib.parse
 import urllib.request
 from typing import Any
 
+from .usage import record_model_call, record_token_usage
+
 from .config import Provider
 
 log = logging.getLogger("ocs.llm")
@@ -310,7 +312,9 @@ class LLMClient:
                     break
                 call_timeout = max(2.0, min(call_timeout, remaining))
             try:
+                record_model_call()
                 data = _post_json(self.endpoint, payload, headers, call_timeout)
+                record_token_usage(data.get("usage"))
                 content, reasoning, finish_reason = self._content_parts(data)
                 if finish_reason == "length":
                     usage = data.get("usage") or {}

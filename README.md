@@ -137,6 +137,7 @@ python main.py config
 | 配置项 | 说明 | 默认 |
 | --- | --- | --- |
 | `server.port` | 本地监听端口 | `8000` |
+| `server.ip_stats_file` | 按 IP 统计调用量与 token 的文件（留空不统计） | `data/stats/ip_usage.json` |
 | `llm.provider` | 使用哪家模型 | `deepseek` |
 | `llm.timeout` | 单次模型调用超时（秒） | `40` |
 | `llm.thinking` | 思考模式：`auto`（只在 DeepSeek 上发）/ `on` / `off` | `auto` |
@@ -317,6 +318,32 @@ return (env) => {
 
 ---
 
+## 按 IP 统计用量
+
+每台设备（按请求来源 IP）的调用量、缓存命中、模型调用次数和 token 消耗会累加写入 `data/stats/ip_usage.json`：
+
+```json
+{
+  "updated": "2026-12-11 19:06:03",
+  "ips": {
+    "192.168.50.209": {
+      "requests": 128, "answered": 128,
+      "cache_hits": 96, "model_calls": 32,
+      "prompt_tokens": 45120, "completion_tokens": 8340, "total_tokens": 53460,
+      "first_seen": "2026-12-10 09:12:01", "last_seen": "2026-12-11 19:02:33"
+    }
+  }
+}
+```
+
+- 统计的是**真实调用**：模型重试了几次就记几次，token 取接口返回的 `usage`，和账单口径一致；
+- 缓存命中不消耗 token，但会单独计数，方便判断题库是否起了作用；
+- 每次请求结束立即落盘（原子替换），进程被杀也不会丢已完成的统计；
+- 命令行看表格：`python main.py stats`；接口：`GET /api/usage`；
+- 想关掉就把 `server.ip_stats_file` 留空。
+
+> 统计文件在 `.gitignore` 里，不会进版本库。
+
 ## 命令行
 
 ```bash
@@ -331,6 +358,8 @@ python main.py ask "看图作答" -i ./题目.png --no-cache
 python main.py bank -q 网络 -n 10    # 查题库
 python main.py bank --purge-stale    # 预览旧版无效条目（加 --yes 才删除，会先备份 .bak）
 python main.py bank --forget 关键词   # 删掉匹配的缓存，让它重新作答（同样要 --yes）
+python main.py stats                 # 按来源 IP 看调用量与 token 消耗
+python main.py stats --reset         # 清空统计
 ```
 
 > 非交互环境（如计划任务、CI）没有 `config.toml` 时不会卡住等输入，而是直接报错并给出两种补齐方式。手动写配置时，把 `config.example.toml` 复制成 `config.toml` 即可。

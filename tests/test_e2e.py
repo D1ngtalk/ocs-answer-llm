@@ -132,6 +132,7 @@ class MockLLM(BaseHTTPRequestHandler):
                 "id": "mock",
                 "model": payload.get("model", "mock"),
                 "choices": [{"index": 0, "message": message, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 120, "completion_tokens": 30, "total_tokens": 150},
             },
             ensure_ascii=False,
         ).encode("utf-8")
@@ -979,6 +980,60 @@ class EndToEndTest(unittest.TestCase):
             self.assertEqual(server.server_name, "0.0.0.0")
         finally:
             server.server_close()
+
+    def test_usage_stats_per_ip(self):
+        """每个 IP 的调用量、缓存命中与 token 要写入统计文件，并能通过接口读取。"""
+        from ocs_answerer.usage import UsageStore
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store_path = Path(tmp) / "ip_usage.json"
+            store = UsageStore(store_path)
+            server = create_server(
+                self.cfg, self.bank, self.solver, "127.0.0.1", 0, usage_store=store
+            )
+            port = server.server_address[1]
+            threading.Thread(
+                target=server.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True
+            ).start()
+
+            def post():
+                payload = json.dumps(
+                    {"title": "统计口径测试题", "type": "single", "options": "A. 甲\nB. 乙"}
+                ).encode()
+                request = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/search",
+                    data=payload,
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(request, timeout=20) as response:
+                    return json.loads(response.read())
+
+            try:
+                first = post()
+                second = post()
+                self.assertEqual(first["code"], 1)
+                self.assertTrue(second["cached"])
+
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/usage", timeout=10) as response:
+                    snapshot = json.loads(response.read())
+            finally:
+                server.shutdown()
+                server.server_close()
+
+            record = snapshot["ips"]["127.0.0.1"]
+            self.assertEqual(record["requests"], 2)
+            self.assertEqual(record["cache_hits"], 1, "第二次应记为缓存命中")
+            self.assertGreaterEqual(record["model_calls"], 1)
+            self.assertGreaterEqual(record["total_tokens"], 150)
+            self.assertEqual(
+                record["total_tokens"],
+                record["prompt_tokens"] + record["completion_tokens"],
+            )
+
+            on_disk = json.loads(store_path.read_text(encoding="utf-8"))
+            self.assertEqual(on_disk["ips"]["127.0.0.1"]["requests"], 2)
+            self.assertEqual(snapshot["totals"]["requests"], 2)
 
     def test_http_server(self):
         server = create_server(self.cfg, self.bank, self.solver, "127.0.0.1", 0)

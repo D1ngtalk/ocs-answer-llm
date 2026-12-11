@@ -18,6 +18,7 @@ from .bank import Bank
 from .config import Config, ConfigError
 from .log import reset_client_ip, set_client_ip
 from .solver import Solver, SearchRequest
+from .usage import UsageStore, begin_request, end_request, from_config as usage_from_config
 
 log = logging.getLogger("ocs.server")
 
@@ -227,6 +228,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(build_ocs_config(self._base_url()))
             elif path in ("/api/stats", "/stats"):
                 self._json(self.solver.stats_snapshot())
+            elif path in ("/api/usage", "/usage"):
+                self._json(self._usage_snapshot())
             elif path in ("/api/reload", "/reload"):
                 self._handle_reload()
             elif path == "/api/bank":
@@ -254,8 +257,26 @@ class Handler(BaseHTTPRequestHandler):
             return
         if request.qtype not in ("single", "multiple", "judgement", "completion"):
             request.qtype = ""
-        answer = self.solver.solve(request)
-        self._json(answer.to_dict())
+        # 本次请求的调用量/token 都记在 contextvar 里，结束后并入统计文件
+        usage = begin_request(self._client_ip())
+        try:
+            answer = self.solver.solve(request)
+            usage.answered = answer.code == 1
+            self._json(answer.to_dict())
+        finally:
+            end_request()
+            store = self._usage_store
+            if store is not None:
+                try:
+                    store.commit(usage)
+                except Exception as exc:  # pragma: no cover - 统计失败不能影响答题
+                    log.warning("写入调用统计失败：%s", exc)
+
+    def _usage_snapshot(self) -> dict[str, Any]:
+        store = self._usage_store
+        if store is None:
+            return {"enabled": False, "msg": "未开启统计（server.ip_stats_file 为空）"}
+        return store.snapshot()
 
     def _handle_reload(self) -> None:
         try:
@@ -407,8 +428,21 @@ class OcsHTTPServer(ThreadingHTTPServer):
         self.server_port = port
 
 
-def create_server(cfg: Config, bank: Bank, solver: Solver, host: str, port: int) -> OcsHTTPServer:
-    handler_cls = type("BoundHandler", (Handler,), {"cfg": cfg, "bank": bank, "solver": solver})
+def create_server(
+    cfg: Config,
+    bank: Bank,
+    solver: Solver,
+    host: str,
+    port: int,
+    usage_store: UsageStore | None = None,
+) -> OcsHTTPServer:
+    if usage_store is None:
+        usage_store = usage_from_config(cfg)
+    handler_cls = type(
+        "BoundHandler",
+        (Handler,),
+        {"cfg": cfg, "bank": bank, "solver": solver, "_usage_store": usage_store},
+    )
     return OcsHTTPServer((host, port), handler_cls)
 
 

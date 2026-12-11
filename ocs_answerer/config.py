@@ -70,6 +70,8 @@ DEFAULTS: dict[str, Any] = {
         "public_url": "",  # 留空则自动使用 http://host:port
         "log_level": "INFO",
         "log_file": "data/logs/ocs.log",
+        # 每个来源 IP 的调用量与 token 消耗，留空则不统计
+        "ip_stats_file": "data/stats/ip_usage.json",
     },
     "llm": {
         "provider": "deepseek",

@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import unicodedata
 from pathlib import Path
 
 # tomllib 是 3.11 才有的标准库，版本不够时给一句人话，而不是一串 ImportError
@@ -31,6 +32,7 @@ from ocs_answerer.log import setup_logging
 from ocs_answerer.server import build_ocs_config, serve_forever
 from ocs_answerer.setup_wizard import run_wizard
 from ocs_answerer.solver import SearchRequest, Solver
+from ocs_answerer.usage import from_config as usage_from_config
 
 
 def _bootstrap(args) -> tuple[Config, Bank, Solver]:
@@ -257,6 +259,85 @@ def cmd_bank(args) -> int:
     return 0
 
 
+def _pad(text: str, width: int, right: bool = False) -> str:
+    """按终端显示宽度补空格：中文占两列，直接用 len() 会错位。"""
+    shown = sum(2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1 for ch in str(text))
+    space = " " * max(width - shown, 0)
+    return space + str(text) if right else str(text) + space
+
+
+def cmd_stats(args) -> int:
+    """按来源 IP 查看调用量、缓存命中与 token 消耗。"""
+    cfg = Config.load(args.config)
+    store = usage_from_config(cfg)
+    if store is None:
+        print("[统计] 未开启：在 config.toml 的 [server] 里填写 ip_stats_file 即可")
+        return 0
+    if args.reset:
+        store.reset()
+        print(f"[统计] 已清空，文件：{store.path}")
+        return 0
+
+    snapshot = store.snapshot()
+    if args.json:
+        print(json.dumps(snapshot, ensure_ascii=False, indent=2))
+        return 0
+
+    ips = snapshot["ips"]
+    if not ips:
+        print(f"[统计] 暂无数据（{store.path}）")
+        return 0
+
+    columns = (
+        ("IP", 16, False),
+        ("请求", 6, True),
+        ("命中缓存", 10, True),
+        ("模型调用", 10, True),
+        ("输入Token", 14, True),
+        ("输出Token", 14, True),
+        ("合计Token", 14, True),
+    )
+    header = "".join(_pad(name, width, right) for name, width, right in columns) + "  最后调用"
+    print(header)
+    print("-" * (len(header) + 8))
+
+    def row(values: list[str]) -> str:
+        return "".join(_pad(value, width, right) for value, (_, width, right) in zip(values, columns))
+
+    for ip, record in ips.items():
+        print(
+            row(
+                [
+                    ip,
+                    str(record.get("requests", 0)),
+                    str(record.get("cache_hits", 0)),
+                    str(record.get("model_calls", 0)),
+                    f"{record.get('prompt_tokens', 0):,}",
+                    f"{record.get('completion_tokens', 0):,}",
+                    f"{record.get('total_tokens', 0):,}",
+                ]
+            )
+            + f"  {record.get('last_seen', '')}"
+        )
+    totals = snapshot["totals"]
+    print("-" * (len(header) + 8))
+    print(
+        row(
+            [
+                "合计",
+                str(totals.get("requests", 0)),
+                str(totals.get("cache_hits", 0)),
+                str(totals.get("model_calls", 0)),
+                f"{totals.get('prompt_tokens', 0):,}",
+                f"{totals.get('completion_tokens', 0):,}",
+                f"{totals.get('total_tokens', 0):,}",
+            ]
+        )
+    )
+    print(f"\n统计文件：{store.path}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="ocs-answer-llm",
@@ -289,6 +370,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     check = sub.add_parser("check", help="自检配置与连通性")
     check.set_defaults(func=cmd_check)
+
+    stats = sub.add_parser("stats", help="按来源 IP 查看调用量与 token 消耗")
+    stats.add_argument("--json", action="store_true", help="以 JSON 输出")
+    stats.add_argument("--reset", action="store_true", help="清空统计")
+    stats.set_defaults(func=cmd_stats)
 
     bank = sub.add_parser("bank", help="查看题库")
     bank.add_argument("-q", "--query", default="", help="按关键词过滤")
