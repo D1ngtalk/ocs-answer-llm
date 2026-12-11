@@ -276,24 +276,25 @@ def _pad(text: str, width: int, right: bool = False) -> str:
     return space + str(text) if right else str(text) + space
 
 
+def _display_width(text: str) -> int:
+    """终端显示宽度：中文占两列。"""
+    return sum(2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1 for ch in str(text))
+
+
 def _clip(text: str, width: int) -> str:
-    """按终端显示宽度截断，超出部分用省略号。"""
+    """按终端显示宽度截断，超出部分用省略号；放得下就原样返回。"""
     text = str(text or "")
-    if not text:
-        return ""
+    if not text or _display_width(text) <= width:
+        return text
     shown = 0
     out: list[str] = []
     for ch in text:
         step = 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
         if shown + step > width - 1:
-            return "".join(out) + "…"
+            break
         shown += step
         out.append(ch)
-    return text
-
-
-def _display_width(text: str) -> int:
-    return sum(2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1 for ch in str(text))
+    return "".join(out) + "…"
 
 
 def _pack_segments(segments: list[str], width: int, indent: str = "  ") -> list[str]:
@@ -365,30 +366,42 @@ def _render_stats(
         # 历史数据（1.9 之前）没有计价依据，显示「-」而不是 0，免得误以为免费
         return "-" if record.get("legacy") and not cost else f"{cost:.4f}"
 
-    columns: list[tuple[str, int, bool, Any]] = [
-        ("IP", 16, False, lambda ip, r: ip),
-        ("别名", 14, False, lambda ip, r: _clip(r.get("alias", ""), 14)),
-        ("请求", 6, True, lambda ip, r: f"{r.get('requests', 0)}"),
+    # 列宽按「表头 + 实际数据」取最小值，避免固定宽度造成大片空白
+    specs: list[tuple[str, int, int, bool, Any]] = [
+        ("IP", 4, 24, False, lambda ip, r: ip),
+        ("别名", 4, 12, False, lambda ip, r: str(r.get("alias", ""))),
+        ("请求", 4, 8, True, lambda ip, r: f"{r.get('requests', 0)}"),
     ]
     if full:
-        columns += [
-            ("命中缓存", 10, True, lambda ip, r: f"{r.get('cache_hits', 0)}"),
-            ("模型调用", 10, True, lambda ip, r: f"{r.get('model_calls', 0)}"),
-            ("输入(命中)", 12, True, lambda ip, r: f"{r.get('cache_hit_tokens', 0):,}"),
-            ("输入(未命中)", 14, True, lambda ip, r: f"{r.get('cache_miss_tokens', 0):,}"),
-            ("输出", 10, True, lambda ip, r: f"{r.get('completion_tokens', 0):,}"),
-            ("合计Token", 12, True, lambda ip, r: f"{r.get('total_tokens', 0):,}"),
+        specs += [
+            ("缓存", 4, 8, True, lambda ip, r: f"{r.get('cache_hits', 0)}"),
+            ("模型", 4, 8, True, lambda ip, r: f"{r.get('model_calls', 0)}"),
+            ("命中tok", 6, 12, True, lambda ip, r: f"{r.get('cache_hit_tokens', 0):,}"),
+            ("未命中tok", 9, 14, True, lambda ip, r: f"{r.get('cache_miss_tokens', 0):,}"),
+            ("输出", 4, 10, True, lambda ip, r: f"{r.get('completion_tokens', 0):,}"),
+            ("Tokens", 6, 12, True, lambda ip, r: f"{r.get('total_tokens', 0):,}"),
         ]
-    columns += [
-        ("题库命中率", 12, True, lambda ip, r: f"{float(r.get('bank_hit_rate') or 0) * 100:.1f}%"),
-        ("API缓存率", 11, True, lambda ip, r: f"{float(r.get('api_cache_hit_rate') or 0) * 100:.1f}%"),
-        ("花费(元)", 11, True, lambda ip, r: cost_text(r)),
-        ("最后调用", 19, False, lambda ip, r: str(r.get("last_seen", ""))),
+    specs += [
+        ("题库%", 5, 8, True, lambda ip, r: f"{float(r.get('bank_hit_rate') or 0) * 100:.1f}%"),
+        ("API%", 4, 8, True, lambda ip, r: f"{float(r.get('api_cache_hit_rate') or 0) * 100:.1f}%"),
+        ("花费(元)", 8, 11, True, lambda ip, r: cost_text(r)),
+        ("最后调用", 8, 19, False, lambda ip, r: str(r.get("last_seen", ""))),
+    ]
+
+    def column_width(name: str, low: int, high: int, value_fn: Any) -> int:
+        values = [value_fn(ip, record) for ip, record in ips.items()]
+        values.append(value_fn("合计", totals))
+        widest = max([_display_width(name), *(_display_width(item) for item in values)])
+        return max(low, min(widest, high))
+
+    columns: list[tuple[str, int, bool, Any]] = [
+        (name, column_width(name, low, high, fn), right, fn)
+        for name, low, high, right, fn in specs
     ]
 
     gaps = [" "] * (len(columns) - 1)
     if gaps:
-        gaps[-1] = "   "  # 花费和最后调用之间留宽一点
+        gaps[-1] = "  "  # 花费和最后调用之间留点空隙
     table_width = sum(width for _name, width, _right, _fn in columns) + sum(
         len(gap) for gap in gaps
     )
@@ -398,15 +411,18 @@ def _render_stats(
 
     def line(record_or_ip: str, record: dict) -> str:
         parts: list[str] = []
-        for index, (_name, width, right, value_fn) in enumerate(columns):
-            parts.append(_pad(value_fn(record_or_ip, record), width, right))
+        for index, (_name, col_width, right, value_fn) in enumerate(columns):
+            value = value_fn(record_or_ip, record)
+            if not right:
+                value = _clip(value, col_width)
+            parts.append(_pad(value, col_width, right))
             if index < len(gaps):
                 parts.append(gaps[index])
         return "".join(parts).rstrip()
 
     header = "".join(
-        _pad(name, width, right) + (gaps[index] if index < len(gaps) else "")
-        for index, (name, width, right, _fn) in enumerate(columns)
+        _pad(name, col_width, right) + (gaps[index] if index < len(gaps) else "")
+        for index, (name, col_width, right, _fn) in enumerate(columns)
     ).rstrip()
 
     lines = [header, "-" * table_width]
@@ -437,7 +453,7 @@ def _watch_stats(store: UsageStore, interval: float = 1.0) -> None:
             snapshot = UsageStore(store.path, prices=store.prices).snapshot()
             ips = snapshot["ips"]
             is_tty = sys.stdout.isatty()
-            columns = shutil.get_terminal_size(fallback=(100, 24)).columns if is_tty else None
+            columns = shutil.get_terminal_size(fallback=(120, 30)).columns
             if is_tty:
                 sys.stdout.write("\033[2J\033[H")
             title = f"实时统计（每 {interval:g} 秒刷新，Ctrl+C 退出）"
