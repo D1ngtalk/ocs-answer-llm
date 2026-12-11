@@ -313,9 +313,10 @@ def _watch_stats(store: UsageStore, interval: float = 1.0) -> None:
             sys.stdout.flush()
             time.sleep(interval)
     except KeyboardInterrupt:
-        print("\n已停止刷新")
+        pass
     finally:
         leave_fullscreen()
+    print("\n已停止刷新")
 
 
 def cmd_stats(args) -> int:
