@@ -328,7 +328,6 @@ class Handler(BaseHTTPRequestHandler):
         config_html = (
             config_json.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
         )
-        search_state = "开启" if self.solver.search.available() else "关闭"
         return f"""<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -383,7 +382,6 @@ class Handler(BaseHTTPRequestHandler):
     <div class="card"><div class="k">模型</div><div class="v" style="font-size:14px">{provider_text}</div></div>
     <div class="card"><div class="k">题库条目</div><div class="v">{bank_entries}</div></div>
     <div class="card"><div class="k">本次请求 / 缓存命中</div><div class="v">{stats['total']} / {stats['cache_hits']}</div></div>
-    <div class="card"><div class="k">联网搜索</div><div class="v" style="font-size:14px">{search_state}</div></div>
     <div class="card"><div class="k">累计花费</div><div class="v" id="usageCost">—</div></div>
   </div>
 
