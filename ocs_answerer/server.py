@@ -362,6 +362,16 @@ class Handler(BaseHTTPRequestHandler):
   table {{ border-collapse: collapse; width: 100%; font-size: 13px; }}
   td {{ padding: 4px 0; color: #374151; }}
   td:first-child {{ color: #6b7280; width: 42%; }}
+  .usage th {{ text-align: left; color: #6b7280; font-weight: 500; font-size: 12px;
+              padding: 6px 8px; border-bottom: 1px solid #e5e7eb; white-space: nowrap; }}
+  .usage td {{ padding: 6px 8px; border-bottom: 1px solid #f1f2f4; }}
+  .usage .num {{ text-align: right; font-variant-numeric: tabular-nums; }}
+  .usage tbody tr {{ cursor: pointer; }}
+  .usage tbody tr:hover {{ background: #f9fafb; }}
+  .usage tr.detail td {{ background: #f9fafb; color: #6b7280; font-size: 12.5px; }}
+  .usage tfoot td {{ font-weight: 600; border-top: 1px solid #e5e7eb; }}
+  .usage .empty {{ text-align: center; color: #9ca3af; padding: 14px; }}
+  .usage .meta {{ color: #6b7280; font-size: 12px; }}
 </style>
 </head>
 <body>
@@ -374,6 +384,7 @@ class Handler(BaseHTTPRequestHandler):
     <div class="card"><div class="k">题库条目</div><div class="v">{bank_entries}</div></div>
     <div class="card"><div class="k">本次请求 / 缓存命中</div><div class="v">{stats['total']} / {stats['cache_hits']}</div></div>
     <div class="card"><div class="k">联网搜索</div><div class="v" style="font-size:14px">{search_state}</div></div>
+    <div class="card"><div class="k">累计花费</div><div class="v" id="usageCost">—</div></div>
   </div>
 
   <section>
@@ -387,19 +398,147 @@ class Handler(BaseHTTPRequestHandler):
   </section>
 
   <section>
+    <div class="row">
+      <h2>用量统计</h2>
+      <span class="meta" id="usageMeta">加载中…</span>
+    </div>
+    <table class="usage">
+      <thead>
+        <tr>
+          <th>IP</th><th>别名</th><th class="num">请求</th>
+          <th class="num">题库命中率</th><th class="num">API缓存率</th>
+          <th class="num">花费(元)</th><th>最后调用</th>
+        </tr>
+      </thead>
+      <tbody id="usageBody"><tr><td colspan="7" class="empty">加载中…</td></tr></tbody>
+      <tfoot><tr id="usageTotal"></tr></tfoot>
+    </table>
+    <p class="hint">每秒自动刷新；点击某一行可展开缓存命中、模型调用与 token 明细。别名用
+    <code>python main.py alias IP 名称</code> 设置。</p>
+  </section>
+
+  <section>
     <h2>接口</h2>
     <table>
       <tr><td>答题</td><td><code>POST /api/search</code> · 参数 title / type / options / image</td></tr>
       <tr><td>题库配置</td><td><code>GET /api/ocs-config</code></td></tr>
       <tr><td>运行统计</td><td><code>GET /api/stats</code></td></tr>
+      <tr><td>用量统计</td><td><code>GET /api/usage</code></td></tr>
       <tr><td>重载配置与题库</td><td><code>GET /api/reload</code></td></tr>
       <tr><td>健康检查</td><td><code>GET /health</code></td></tr>
     </table>
   </section>
 </div>
 {COPY_SCRIPT_HTML}
+{USAGE_SCRIPT_HTML}
 </body>
 </html>"""
+
+
+USAGE_SCRIPT_HTML = """<script>
+(function () {
+  var body = document.getElementById('usageBody');
+  var total = document.getElementById('usageTotal');
+  var meta = document.getElementById('usageMeta');
+  var costCard = document.getElementById('usageCost');
+  if (!body || !meta) return;
+  var expanded = {};
+
+  function num(n) { return Number(n || 0).toLocaleString('en-US'); }
+  function pct(n) { return (Number(n || 0) * 100).toFixed(1) + '%'; }
+  function costText(record) {
+    var value = Number((record && record.cost) || 0);
+    if (record && record.legacy && !value) return '-';
+    return value.toFixed(4);
+  }
+  function cell(text, cls) {
+    var td = document.createElement('td');
+    if (cls) td.className = cls;
+    td.textContent = text;
+    return td;
+  }
+  function emptyRow(text) {
+    body.textContent = '';
+    var tr = document.createElement('tr');
+    var td = document.createElement('td');
+    td.colSpan = 7;
+    td.className = 'empty';
+    td.textContent = text;
+    tr.appendChild(td);
+    body.appendChild(tr);
+  }
+  function render(data) {
+    var ips = data.ips || {};
+    var keys = Object.keys(ips);
+    body.textContent = '';
+    if (!keys.length) {
+      emptyRow('暂无数据（等待答题）');
+    }
+    keys.forEach(function (ip) {
+      var record = ips[ip] || {};
+      var tr = document.createElement('tr');
+      tr.appendChild(cell(ip));
+      tr.appendChild(cell(record.alias || ''));
+      tr.appendChild(cell(String(record.requests || 0), 'num'));
+      tr.appendChild(cell(pct(record.bank_hit_rate), 'num'));
+      tr.appendChild(cell(pct(record.api_cache_hit_rate), 'num'));
+      tr.appendChild(cell(costText(record), 'num'));
+      tr.appendChild(cell(record.last_seen || ''));
+      body.appendChild(tr);
+
+      var detail = document.createElement('tr');
+      detail.className = 'detail';
+      var detailCell = document.createElement('td');
+      detailCell.colSpan = 7;
+      detailCell.textContent =
+        '缓存命中 ' + (record.cache_hits || 0) +
+        ' · 模型调用 ' + (record.model_calls || 0) +
+        ' · 命中输入 ' + num(record.cache_hit_tokens) +
+        ' · 未命中输入 ' + num(record.cache_miss_tokens) +
+        ' · 输出 ' + num(record.completion_tokens) +
+        ' · 总Token ' + num(record.total_tokens);
+      detail.appendChild(detailCell);
+      detail.style.display = expanded[ip] ? '' : 'none';
+      body.appendChild(detail);
+      tr.addEventListener('click', function () {
+        expanded[ip] = !expanded[ip];
+        detail.style.display = expanded[ip] ? '' : 'none';
+      });
+    });
+
+    var totals = data.totals || {};
+    total.textContent = '';
+    total.appendChild(cell('合计'));
+    total.appendChild(cell(''));
+    total.appendChild(cell(String(totals.requests || 0), 'num'));
+    total.appendChild(cell(pct(totals.bank_hit_rate), 'num'));
+    total.appendChild(cell(pct(totals.api_cache_hit_rate), 'num'));
+    total.appendChild(cell(costText(totals), 'num'));
+    total.appendChild(cell(''));
+
+    if (costCard) costCard.textContent = '¥' + Number(totals.cost || 0).toFixed(4);
+    meta.textContent = '每秒刷新 · ' + new Date().toLocaleTimeString('zh-CN', { hour12: false });
+  }
+  function refresh() {
+    fetch('/api/usage', { cache: 'no-store' }).then(function (response) {
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      return response.json();
+    }).then(function (data) {
+      if (!data.enabled) {
+        emptyRow('统计未开启（server.ip_stats_file 为空）');
+        total.textContent = '';
+        meta.textContent = '统计未开启';
+        return;
+      }
+      render(data);
+    }).catch(function (error) {
+      meta.textContent = '统计获取失败：' + error;
+    });
+  }
+  refresh();
+  setInterval(refresh, 1000);
+})();
+</script>"""
 
 
 START_TIME = time.time()

@@ -93,6 +93,8 @@ python main.py
 
 启动后日志只写文件、不再刷到终端；每次启动生成一个新文件（`ocs-YYYYmmdd-HHMMSS.log`），不会混进上一次的记录。想要原来的纯文本输出，用 `python main.py serve --no-dashboard`。
 
+状态页（`http://127.0.0.1:8000/`）也带同一份数据：顶部多了「累计花费」卡片，下方「用量统计」表按秒拉取 `/api/usage` 刷新，点某一行可展开该 IP 的缓存命中、模型调用与 token 明细；别名、命中率、花费与 `python main.py stats` 口径完全一致。
+
 面板每秒刷新一次，标题行同时更新运行时长与题库条目数；它运行在终端的**备用屏幕**里（和 `less`/`vim` 一样），在窗口里上下滚动不会打乱刷新，按 `Ctrl+C` 退出后会恢复原来的终端内容。窗口太矮时会自动改用单行标识并裁掉放不下的行，不会把整屏刷进滚动区。
 
 顺手自检一下（会真的调一次模型）：
@@ -151,7 +153,7 @@ python main.py config
 | 配置项 | 说明 | 默认 |
 | --- | --- | --- |
 | `server.port` | 本地监听端口 | `8000` |
-| `server.ip_stats_file` | 按 IP 统计调用量、token 与花费的文件（留空不统计） | `data/stats/ip_usage.json` |
+| `server.ip_stats_file` | 按 IP 统计调用量、token 与花费的文件（留空不统计，状态页同步展示） | `data/stats/ip_usage.json` |
 | `pricing.enabled` | 是否按价格表折算花费 | `true` |
 | `pricing.input_cache_hit` / `input_cache_miss` / `output` | 元 / 百万 token，高峰价 | `0.04` / `2` / `8` |
 | `pricing.models` | 单个模型的价格覆盖（换服务商时用） | 空 |

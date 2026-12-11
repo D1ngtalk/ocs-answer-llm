@@ -1054,6 +1054,24 @@ class EndToEndTest(unittest.TestCase):
             self.assertEqual(on_disk["ips"]["127.0.0.1"]["requests"], 2)
             self.assertEqual(snapshot["totals"]["requests"], 2)
 
+    def test_status_page_has_live_usage(self):
+        """状态页要带用量统计区块，并由前端每秒拉 /api/usage。"""
+        server = create_server(self.cfg, self.bank, self.solver, "127.0.0.1", 0)
+        port = server.server_address[1]
+        threading.Thread(
+            target=server.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True
+        ).start()
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=10) as response:
+                html = response.read().decode("utf-8")
+        finally:
+            server.shutdown()
+            server.server_close()
+
+        for text in ("用量统计", "usageBody", "累计花费", "题库命中率", "API缓存率", "/api/usage"):
+            self.assertIn(text, html)
+        self.assertIn("setInterval(refresh, 1000)", html)
+
     def test_http_server(self):
         server = create_server(self.cfg, self.bank, self.solver, "127.0.0.1", 0)
         port = server.server_address[1]
